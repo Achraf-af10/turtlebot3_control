@@ -122,3 +122,25 @@ def test_imported_interface_preserves_baseline_rounding_and_model_parameters():
         assert math.trunc(100 * out["command"][0]) == 3
     assert LINEAR.gain == pytest.approx(0.9778083451)
     assert ANGULAR.time_constant == pytest.approx(0.05108)
+
+
+def test_odom_wrap_repair_requires_signature_and_independent_agreement():
+    """Repair the recorded anomaly, never a generic overspeed or stale IMU."""
+    from trajectory_controller.dynamic_control import checked_odom_rate
+
+    old = (0.0, -2.315237645302908, 0.191)
+    current = (0.05017709732055664, -2.3088555932044983, -125.09291095527338)
+    rate, repaired = checked_odom_rate(old, current, (current[0], 0.144731), 0.7)
+    assert repaired and rate == pytest.approx(0.12719054)
+    for imu in (None, (-1, 0.145), (current[0], 0.9), (current[0], -0.5)):
+        assert checked_odom_rate(old, current, imu, 0.7) == (current[2], False)
+    for raw in (0.2, 1.0, 100.0):
+        assert checked_odom_rate(old, (current[0], current[1], raw), (current[0], 0.145), 0.7) == (
+            raw,
+            False,
+        )
+    # Genuine fast yaw changes must still stop even with a wrap signature.
+    fast = (0.05, old[1] + 0.1, 2.0 - 2 * math.pi / 0.05)
+    assert checked_odom_rate(old, fast, (0.05, 2.0), 0.7) == (fast[2], False)
+    mirrored = (current[0], -current[1], -current[2])
+    assert checked_odom_rate((0, -old[1], 0), mirrored, (current[0], -0.145), 0.7)[1]

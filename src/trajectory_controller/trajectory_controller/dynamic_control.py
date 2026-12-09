@@ -158,3 +158,25 @@ class Cascade:
             **inner,
         )
         return tuple(inner["command"]), data
+
+
+def checked_odom_rate(previous, current, imu, limit):
+    """Repair only a corroborated single-turn differentiation artifact.
+
+    Samples are (stamp, yaw, raw_rate); imu is (stamp, yaw_rate).
+    Other anomalies retain their raw value for the existing stop checks.
+    """
+    stamp, yaw, raw = current
+    if previous is None or imu is None or abs(raw) <= limit:
+        return raw, False
+    old_stamp, old_yaw, _ = previous
+    dt = stamp - old_stamp
+    if not 0.015 <= dt <= 0.10 or abs(stamp - imu[0]) > 0.075:
+        return raw, False
+    delta = math.atan2(math.sin(yaw - old_yaw), math.cos(yaw - old_yaw))
+    rate = delta / dt
+    discrepancy = raw * dt - delta
+    signature = abs(abs(discrepancy) - 2 * math.pi) < 0.002
+    if signature and abs(rate) <= limit and abs(imu[1]) <= limit and abs(rate - imu[1]) <= 0.20:
+        return rate, True
+    return raw, False

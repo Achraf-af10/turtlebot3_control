@@ -127,6 +127,10 @@ def start(rig):
     assert rig.call("start").success
     rig.pump(0.8)
     assert rig.tracker.state == "RUNNING"
+    assert len(rig.tracker.reference_path.poses) == 601
+    assert len(rig.tracker.actual_path.poses) > 1
+    assert rig.tracker.reference_path.header.frame_id == "odom"
+    assert rig.tracker.actual_path.header.frame_id == "odom"
     assert any(msg.linear.x > 0 for msg in rig.commands)
 
 
@@ -147,6 +151,9 @@ def test_missing_imu_stops_and_does_not_restart(rig):
     rig.pump(0.6)
     assert rig.tracker.state == "FAULT"
     assert zero(rig.commands[-1])
+    reason = rig.tracker.reason
+    assert rig.call("stop").success
+    assert rig.tracker.state == "FAULT" and rig.tracker.reason == reason
     rig.send_imu = True
     rig.pump(0.2)
     assert rig.tracker.state == "FAULT"
