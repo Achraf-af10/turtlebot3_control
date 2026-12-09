@@ -52,10 +52,56 @@ def summarize(path):
         world_accuracy_verified=False,
         torque_verified=False,
     )
+    result["disturbance_mode"] = manifest["config"].get("disturbance", "none")
+    result["disturbance_limited_fraction"] = statistics.mean(
+        d.get("disturbance_limited", False) for d in active
+    )
+    result["disturbance_applied_rms"] = [
+        rms([d.get("disturbance_applied", [0, 0])[i] for d in active]) for i in range(2)
+    ]
+    result["disturbance_applied_peak"] = [
+        max(abs(d.get("disturbance_applied", [0, 0])[i]) for d in active) for i in range(2)
+    ]
+    result["disturbance_quantized_nonzero_fraction_estimate"] = statistics.mean(
+        any(abs(x) > 0 for x in d.get("disturbance_quantized_estimate", [0, 0])) for d in active
+    )
     result["trial_complete"] = result["state"] == "DONE" and not manifest.get(
         "logging_failed", False
     )
     return result
+
+
+def compare_runs(path, baseline_path):
+    """Compare only completed runs with matching models and control configuration."""
+    current, baseline = summarize(path), summarize(baseline_path)
+    if not current["trial_complete"] or not baseline["trial_complete"]:
+        raise ValueError("Comparaison refusee : les deux essais doivent etre termines.")
+    if baseline["disturbance_mode"] != "none":
+        raise ValueError("La reference de comparaison doit etre sans perturbation.")
+    manifests = []
+    for filename in (path, baseline_path):
+        with zipfile.ZipFile(Path(filename).expanduser()) as z:
+            manifests.append(json.loads(z.read("manifest.json")))
+    ignored = {"disturbance", "output_directory", "max_run_time"}
+    configs = [{k: v for k, v in m["config"].items() if k not in ignored} for m in manifests]
+    if configs[0] != configs[1] or manifests[0].get("models") != manifests[1].get("models"):
+        raise ValueError("Comparaison refusee : configurations ou modeles differents.")
+    keys = (
+        "position_rmse_odom_m",
+        "position_max_odom_m",
+        "heading_rmse_odom_rad",
+        "heading_max_odom_rad",
+        "dynamic_v_error_rmse_filtered_mps",
+        "dynamic_w_error_rmse_filtered_radps",
+    )
+    return {
+        k: dict(
+            baseline=baseline[k],
+            current=current[k],
+            ratio=current[k] / baseline[k] if baseline[k] else None,
+        )
+        for k in keys
+    }
 
 
 def main():
@@ -63,6 +109,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", nargs="?", type=Path)
     parser.add_argument("--latest", action="store_true")
+    parser.add_argument("--baseline", type=Path, help="ZIP sans perturbation pour comparaison")
     parser.add_argument("--directory", type=Path, default=Path.home() / "turtlebot3_results")
     args = parser.parse_args()
     if args.latest:
@@ -76,6 +123,8 @@ def main():
         parser.error("Indiquer un ZIP ou --latest.")
     try:
         report = summarize(args.archive)
+        if args.baseline:
+            report["comparison"] = compare_runs(args.archive, args.baseline)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         parser.exit(1, f"Analyse impossible : {exc}\n")
     print("Fichier : " + str(args.archive))

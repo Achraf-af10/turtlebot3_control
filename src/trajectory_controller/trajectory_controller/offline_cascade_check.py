@@ -5,13 +5,14 @@ import json
 import math
 import random
 
+from trajectory_controller.perturbation import inject
 from trajectory_controller.acceleration_interface import LINEAR, ANGULAR
 from trajectory_controller.dynamic_control import Cascade, VelocityFilter
 from trajectory_controller.finite_trajectory import FiniteTrajectory
 from trajectory_controller.tracking_error import wrap_angle
 
 
-def evaluate(kind="circle", noise=False, gain_scale=1.0, lag_scale=1.0):
+def evaluate(kind="circle", noise=False, gain_scale=1.0, lag_scale=1.0, disturbance="none"):
     """Integrate the full sampled cascade, delayed/quantized actuator and pose."""
     path, cascade = FiniteTrajectory(kind), Cascade()
     vf, wf = VelocityFilter(0.10), VelocityFilter(0.06)
@@ -32,6 +33,7 @@ def evaluate(kind="circle", noise=False, gain_scale=1.0, lag_scale=1.0):
             v, w = vf.update(measured[0], t + 1), wf.update(measured[1], t + 1)
             ref = path.reference(t)
             command, data = cascade.step(pose, (v, w), ref, 0.05)
+            command, _ = inject(command, t, path.duration, disturbance)
             errors.append(math.hypot(*data["errors"][:2]))
             headings.append(abs(data["errors"][2]))
             limited += any(data["limited"]) or any(data["kinematic_limited"])
@@ -55,6 +57,7 @@ def evaluate(kind="circle", noise=False, gain_scale=1.0, lag_scale=1.0):
         final_heading=headings[-1],
         limited_fraction=limited / len(errors),
         synthetic=True,
+        disturbance=disturbance,
     )
 
 

@@ -23,6 +23,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 
+from trajectory_controller.perturbation import inject, MODES
 from trajectory_controller.acceleration_interface import LINEAR, ANGULAR
 from trajectory_controller.control import Gains, lyapunov_metrics
 from trajectory_controller.dynamic_control import (
@@ -45,6 +46,7 @@ class PaperTrackingNode(Node):
         super().__init__("paper_tracking", **kwargs)
         defaults = dict(
             trajectory="circle",
+            disturbance="none",
             radius=0.4,
             eight_a=0.6,
             eight_b=0.3,
@@ -82,6 +84,8 @@ class PaperTrackingNode(Node):
             for k, v in defaults.items()
         }
         p = self.config
+        if p["disturbance"] not in MODES:
+            raise ValueError("Mode de perturbation inconnu")
         for key, value in defaults.items():
             if isinstance(value, float):
                 require_finite(p[key])
@@ -158,6 +162,17 @@ class PaperTrackingNode(Node):
             start_epoch=None,
             torque_control=False,
             paper="10.5370/JEET.2016.11.4.1012",
+            disturbance_protocol=dict(
+                version=1,
+                mode=p["disturbance"],
+                start_s=5.0,
+                ramp_s=3.0,
+                v_amplitude_mps=0.003,
+                w_amplitude_radps=0.02,
+                v_period_s=8.0,
+                w_period_s=11.0,
+                end_s=self.path.duration,
+            ),
         )
         self.write_manifest()
         self.timer = self.create_timer(0.05, self.tick, clock=self.clock)
@@ -447,6 +462,11 @@ class PaperTrackingNode(Node):
                     command, data = self.cascade.step(
                         (s.x, s.y, s.theta), (self.v_filter.value, self.w_filter.value), ref, dt
                     )
+                    command, perturbation = inject(
+                        command, elapsed, self.path.duration, p["disturbance"]
+                    )
+                    data.update(perturbation)
+                    data["command"] = list(command)
                     # These envelope checks must remain compatible with the existing guard.
                     if (
                         abs(command[0]) > 0.1 + 1e-9

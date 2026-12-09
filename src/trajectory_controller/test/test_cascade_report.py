@@ -67,3 +67,52 @@ def test_sampled_delayed_cascade_recovers_reference(kind):
     assert result["position_peak"] < 0.05
     assert result["heading_peak"] < 0.1
     assert result["final_position"] < 0.025
+
+
+def test_comparison_requires_matching_completed_baseline(tmp_path):
+    """Reject mismatched gains, incomplete trials and a perturbed baseline."""
+    from trajectory_controller.cascade_report import compare_runs
+
+    def write(name, mode, state="DONE", gain=1):
+        path = tmp_path / name
+        data = io.StringIO()
+        writer = csv.writer(data)
+        writer.writerow(["event", "data"])
+        writer.writerow(
+            [
+                "tick",
+                json.dumps(
+                    dict(
+                        state="RUNNING",
+                        errors=[0.01, 0, 0.02],
+                        control_dt_s=0.05,
+                        velocity_error=[0.001, 0.002],
+                        limited=[False, False],
+                        kinematic_limited=[False, False],
+                        path_reference=[0, 0, 0, 0, 0, 0, 0],
+                    )
+                ),
+            ]
+        )
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("events.csv", data.getvalue())
+            z.writestr(
+                "manifest.json",
+                json.dumps(
+                    dict(
+                        version="paper_cascade_v1",
+                        final_state=state,
+                        final_reason="test",
+                        config=dict(trajectory="eight", disturbance=mode, k1=gain),
+                        models={},
+                    )
+                ),
+            )
+        return path
+
+    base = write("base.zip", "none")
+    perturbed = write("perturbed.zip", "both")
+    assert compare_runs(perturbed, base)["position_rmse_odom_m"]["ratio"] == 1
+    for other in (write("bad.zip", "none", "FAULT"), write("gain.zip", "none", gain=2), perturbed):
+        with pytest.raises(ValueError):
+            compare_runs(perturbed, other)

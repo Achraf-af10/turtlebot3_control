@@ -36,7 +36,10 @@ def generate_launch_description():
         parameters=[
             LaunchConfiguration("params_file"),
             common,
-            {"trajectory": LaunchConfiguration("trajectory")},
+            {
+                "trajectory": LaunchConfiguration("trajectory"),
+                "disturbance": LaunchConfiguration("disturbance"),
+            },
         ],
     )
     return LaunchDescription(
@@ -50,6 +53,9 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "visualization", default_value="true", choices=["true", "false"]
+            ),
+            DeclareLaunchArgument(
+                "disturbance", default_value="none", choices=["none", "linear", "angular", "both"]
             ),
             guard,
             tracker,
