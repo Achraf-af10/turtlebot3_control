@@ -8,7 +8,7 @@ package_name = 'trajectory_controller'
 
 setup(
     name=package_name,
-    version='0.1.0',
+    version='0.2.0',
     packages=find_packages(exclude=['test']),
     data_files=[
         ('share/ament_index/resource_index/packages',
@@ -33,6 +33,9 @@ setup(
             'odometry_reader = trajectory_controller.odometry_reader:main',
             'tracking_node = trajectory_controller.tracking_node:main',
             'command_guard = trajectory_controller.command_guard:main',
+            'paper_tracking = trajectory_controller.paper_tracking_node:main',
+            'cascade_report = trajectory_controller.cascade_report:main',
+            'cascade_check = trajectory_controller.offline_cascade_check:main',
         ],
     },
 )

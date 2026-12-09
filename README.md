@@ -1,11 +1,19 @@
 # Suivi de trajectoire sur TurtleBot3 Burger réel — ROS 2 Humble
 
-Cette version cible le **Burger standard avec ses XL430-W250 et le firmware
-ROBOTIS**, sans Gazebo. Elle réalise le suivi non linéaire **en vitesse** d'un
-cercle ou d'un huit. Le contrôleur dynamique robuste **en couple** du papier de
-Zidani et al. n'est pas implémenté sur les moteurs : cette interface n'existe pas
-sur les XL430 standard. C'est une adaptation cinématique, pas une reproduction
-complète du papier. Ce périmètre correspond au choix de conserver le matériel.
+Deux lancements sont disponibles sur le **Burger réel, matériel inchangé** :
+
+- **`paper_hardware.launch.py`** : nouvelle cascade cinématique + loi dynamique
+  régularisée issue de la section 7.3 du papier + interface vitesse identifiée.
+  [Installation et lancement](docs/deploy_dynamic.md),
+  [équations et limites de l'adaptation](docs/dynamic_cascade.md).
+- `hardware.launch.py` : correcteur cinématique historique en vitesse, décrit
+  dans les sections ci-dessous.
+
+La nouvelle cascade calcule une accélération désirée et utilise les régulateurs
+internes du Burger par `cmd_vel`. Elle ne réalise pas une régulation mesurée du
+couple moteur et n'hérite pas automatiquement de la preuve du papier. Ses gains
+dynamiques doivent encore être évalués sur le robot. Elle ajoute un départ/arrêt
+progressif, un parcours fini cercle/huit et un journal CSV/ZIP automatique.
 
 Les XL430 proposent les modes vitesse, position et PWM (tension). `Torque Enable`
 active l'actionneur ; ce n'est pas une consigne de couple. `Present Load` est une

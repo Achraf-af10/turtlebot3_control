@@ -1,0 +1,47 @@
+paper_tracking:
+  ros__parameters:
+    use_sim_time: false
+    trajectory: circle
+    radius: 0.4
+    eight_a: 0.6
+    eight_b: 0.3
+    reference_speed: 0.05
+    ramp_time: 3.0
+    settle_time: 3.0
+    max_run_time: 150.0
+    k1: 0.5
+    k2: 8.0
+    k3: 1.0
+    # Gains initiaux pour la boucle echantillonnee, pas ceux de la simulation du papier.
+    lambda_v: 1.0
+    lambda_w: 1.5
+    rho_v: 0.006
+    rho_w: 0.025
+    phi_v: 0.015
+    phi_w: 0.06
+    v_filter_time: 0.10
+    w_filter_time: 0.06
+    timeout: 0.3
+    future_tolerance: 0.05
+    max_control_gap: 0.2
+    max_position_error: 0.35
+    max_heading_error: 1.2
+    max_distance: 1.5
+    max_measured_v: 0.15
+    max_measured_w: 0.7
+    odom_frame: odom
+    base_frame: base_footprint
+    imu_frame: imu_link
+    stamped_cmd_vel: false
+
+command_guard:
+  ros__parameters:
+    use_sim_time: false
+    stamped_cmd_vel: false
+    timeout: 0.3
+    future_tolerance: 0.05
+    base_frame: base_footprint
+    max_linear_speed: 0.10
+    max_angular_speed: 0.8
+    max_wheel_linear_speed: 0.15
+    wheel_separation: 0.160

@@ -1,5 +1,9 @@
 # Modèle, commande et portée des résultats
 
+Cette note décrit le lancement cinématique historique `hardware.launch.py`.
+La nouvelle cascade `paper_hardware.launch.py` est décrite séparément dans
+[la note dynamique](dynamic_cascade.md).
+
 Le point contrôlé est la projection au sol du milieu de l'essieu. Le repère
 `base_footprint` du Burger standard convient à ce modèle ; une autre définition
 de la pose exige de transformer position et vitesse. On suppose le roulement

@@ -27,7 +27,7 @@ jobs:
       - name: Dependencies
         run: |
           apt-get update
-          apt-get install -y python3-colcon-common-extensions python3-pytest ros-humble-diagnostic-msgs ros-humble-std-srvs
+          apt-get install -y python3-colcon-common-extensions python3-pytest ros-humble-diagnostic-msgs ros-humble-std-srvs ros-humble-sensor-msgs
       - name: Build and ROS transport tests
         shell: bash
         run: |
