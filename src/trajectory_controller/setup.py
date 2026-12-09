@@ -33,6 +33,7 @@ setup(
             'odometry_reader = trajectory_controller.odometry_reader:main',
             'tracking_node = trajectory_controller.tracking_node:main',
             'command_guard = trajectory_controller.command_guard:main',
+            'cascade_paths = trajectory_controller.cascade_paths:main',
             'paper_tracking = trajectory_controller.paper_tracking_node:main',
             'cascade_report = trajectory_controller.cascade_report:main',
             'cascade_check = trajectory_controller.offline_cascade_check:main',

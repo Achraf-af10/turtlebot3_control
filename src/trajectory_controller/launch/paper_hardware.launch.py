@@ -4,6 +4,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, RegisterEventHandler
+from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
@@ -47,8 +48,18 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "stamped_cmd_vel", default_value="false", choices=["true", "false"]
             ),
+            DeclareLaunchArgument(
+                "visualization", default_value="true", choices=["true", "false"]
+            ),
             guard,
             tracker,
+            Node(
+                package="trajectory_controller",
+                executable="cascade_paths",
+                name="cascade_paths",
+                output="screen",
+                condition=IfCondition(LaunchConfiguration("visualization")),
+            ),
             RegisterEventHandler(
                 OnProcessExit(
                     target_action=guard,

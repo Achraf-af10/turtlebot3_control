@@ -10,8 +10,8 @@ import signal
 import uuid
 import zipfile
 
-from geometry_msgs.msg import Twist, TwistStamped, PoseStamped
-from nav_msgs.msg import Odometry, Path as RosPath
+from geometry_msgs.msg import Twist, TwistStamped
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
@@ -20,7 +20,7 @@ import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy
+from rclpy.qos import qos_profile_sensor_data, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 
 from trajectory_controller.acceleration_interface import LINEAR, ANGULAR
@@ -120,7 +120,6 @@ class PaperTrackingNode(Node):
         self.imu = self.actual_command = None
         self.previous_odom = None
         self.odom_wrap_repairs = 0
-        self.reference_path, self.actual_path = RosPath(), RosPath()
         self.command_history = []
         self.first_mismatch = None
         self.future = None
@@ -130,11 +129,9 @@ class PaperTrackingNode(Node):
         self.last_state_report = None
         self.latest = {}
         self.publisher = self.create_publisher(TwistStamped, "tracking_cmd_vel", 1)
-        path_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.ref_path_pub = self.create_publisher(RosPath, "reference_path", path_qos)
-        self.actual_path_pub = self.create_publisher(RosPath, "actual_path", path_qos)
-        self.path_timer = self.create_timer(0.2, self.publish_paths, clock=self.clock)
-        self.telemetry = self.create_publisher(String, "cascade_status", 1)
+        status_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self.telemetry = self.create_publisher(String, "cascade_status", status_qos)
+        self.last_telemetry = -math.inf
         self.odom_sub = self.create_subscription(
             Odometry, "odom", self.on_odom, qos_profile_sensor_data
         )
@@ -272,9 +269,6 @@ class PaperTrackingNode(Node):
                 self.get_logger().warning(
                     f"Artefact odometrique 2*pi confirme : {raw_rate:.3f} -> {rate:.3f} rad/s"
                 )
-            if self.state == "RUNNING":
-                self.actual_path.poses.append(self.path_pose(pos.x, pos.y, theta))
-                self.actual_path.poses = self.actual_path.poses[-2000:]
         except (ValueError, OverflowError) as exc:
             self.halt("FAULT", "Odometre invalide : " + str(exc))
 
@@ -382,38 +376,11 @@ class PaperTrackingNode(Node):
         s = self.supervisor.sample
         self.origin = (s.x, s.y, s.theta)
         self.path = self.make_path(self.origin)
-        self.reference_path, self.actual_path = RosPath(), RosPath()
-        self.reference_path.poses = [
-            self.path_pose(*self.path.reference(self.path.duration * i / 600)[:3])
-            for i in range(601)
-        ]
-        self.actual_path.poses = [self.path_pose(s.x, s.y, s.theta)]
-        self.publish_paths()
         self.cascade.reset()
         self.start_time, self.start_epoch = now, epoch
         self.manifest.update(start_epoch=epoch, origin=self.origin)
         self.write_manifest()
         self.state, self.reason = "RUNNING", "Cascade active."
-
-    def path_pose(self, x, y, theta):
-        """Construct an odom-frame pose for RViz without modifying control."""
-        pose = PoseStamped()
-        pose.header.frame_id = self.config["odom_frame"]
-        pose.header.stamp = self.get_clock().now().to_msg()
-        pose.pose.position.x, pose.pose.position.y = float(x), float(y)
-        pose.pose.orientation.z = math.sin(theta / 2)
-        pose.pose.orientation.w = math.cos(theta / 2)
-        return pose
-
-    def publish_paths(self):
-        """Republish bounded paths for late RViz subscribers, also after stopping."""
-        for path, publisher in (
-            (self.reference_path, self.ref_path_pub),
-            (self.actual_path, self.actual_path_pub),
-        ):
-            path.header.frame_id = self.config["odom_frame"]
-            path.header.stamp = self.get_clock().now().to_msg()
-            publisher.publish(path)
 
     def check_output(self, now):
         """Detect missing or inconsistent guard outputs without re-enabling it."""
@@ -522,9 +489,25 @@ class PaperTrackingNode(Node):
         data = dict(self.latest, state=self.state, reason=self.reason)
         if self.state != "RUNNING":
             data["command"] = [0.0, 0.0]
+        data["loop_dt_s"] = dt
+        data["work_before_log_s"] = self.times()[0] - now
         self.log("tick", data=data)
-        self.telemetry.publish(String(data=json.dumps(data, allow_nan=False)))
         key = self.state, self.reason
+        if now - self.last_telemetry >= 0.2 or key != self.last_state_report:
+            if self.origin is not None:
+                data["visualization"] = dict(
+                    run_id=self.folder.name,
+                    frame=self.config["odom_frame"],
+                    kind=self.config["trajectory"],
+                    origin=self.origin,
+                    speed=self.config["reference_speed"],
+                    radius=self.config["radius"],
+                    a=self.config["eight_a"],
+                    b=self.config["eight_b"],
+                    ramp=self.config["ramp_time"],
+                )
+            self.telemetry.publish(String(data=json.dumps(data, allow_nan=False)))
+            self.last_telemetry = now
         if key != self.last_state_report:
             self.get_logger().info(" | ".join(key))
             self.last_state_report = key

@@ -15,6 +15,7 @@ from rclpy.parameter import Parameter  # noqa: E402
 from std_srvs.srv import Trigger  # noqa: E402
 
 from trajectory_controller.command_guard import CommandGuard  # noqa: E402
+from trajectory_controller.cascade_paths import CascadePaths  # noqa: E402
 from trajectory_controller.paper_tracking_node import PaperTrackingNode  # noqa: E402
 
 pytestmark = pytest.mark.ros
@@ -33,8 +34,9 @@ class Rig:
             parameter_overrides=params + [Parameter("output_directory", value=str(directory))],
         )
         self.guard = CommandGuard(namespace=namespace, parameter_overrides=params)
+        self.visual = CascadePaths(namespace=namespace)
         self.executor = SingleThreadedExecutor()
-        for node in (self.peer, self.tracker, self.guard):
+        for node in (self.peer, self.tracker, self.guard, self.visual):
             self.executor.add_node(node)
         self.commands = []
         self.sub = self.peer.create_subscription(
@@ -90,7 +92,7 @@ class Rig:
         """Close logs and remove all test nodes."""
         self.executor.shutdown()
         self.tracker.close_log()
-        for node in (self.tracker, self.guard, self.peer):
+        for node in (self.tracker, self.guard, self.visual, self.peer):
             node.destroy_node()
 
 
@@ -127,10 +129,10 @@ def start(rig):
     assert rig.call("start").success
     rig.pump(0.8)
     assert rig.tracker.state == "RUNNING"
-    assert len(rig.tracker.reference_path.poses) == 601
-    assert len(rig.tracker.actual_path.poses) > 1
-    assert rig.tracker.reference_path.header.frame_id == "odom"
-    assert rig.tracker.actual_path.header.frame_id == "odom"
+    assert len(rig.visual.reference.poses) == 181
+    assert len(rig.visual.actual.poses) > 1
+    assert rig.visual.reference.poses[0].header.frame_id == "odom"
+    assert not hasattr(rig.tracker, "path_timer")
     assert any(msg.linear.x > 0 for msg in rig.commands)
 
 
