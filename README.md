@@ -1,73 +1,73 @@
 # Nonlinear Robust Controller — TurtleBot3 Burger
 
-**Suivi de trajectoire par commande cinématique de Lyapunov et commande dynamique régularisée, avec interface de vitesse identifiée.**
+**Trajectory tracking using Lyapunov kinematic control and regularized dynamic control, with an identified velocity interface.**
 
-Projet expérimental en **C++17 / ROS 2 Humble**, exécuté sur un TurtleBot3 Burger réel. Le package se nomme `nonlinear_robust_controller`. Les exécutables et services conservent le préfixe `burger_`.
+Experimental project in **C++17 / ROS 2 Humble**, running on a real TurtleBot3 Burger. The package is named `nonlinear_robust_controller`. Executables and services retain the `burger_` prefix.
 
-Le robot suit un cercle ou un huit, avec départ et arrêt progressifs. Le programme permet d'injecter des perturbations de consigne, de visualiser les trajectoires et d'enregistrer les erreurs ainsi que les temps de calcul.
+The robot follows a circle or a figure-eight, with gradual start-up and stopping. The program can inject command disturbances, visualize trajectories, and record errors as well as computation times.
 
-> **Périmètre scientifique.** La commande s'inspire de Zidani et al. [1], notamment de l'association Lyapunov / mode glissant au niveau dynamique. Sur ce robot, l'action accessible est une consigne de vitesse. La boucle dynamique produit une accélération désirée, transformée en consigne de vitesse par un modèle identifié. Les couples moteurs ne sont ni imposés directement ni mesurés. Les preuves idéales ci-dessous ne constituent pas une preuve de stabilité globale de l'implémentation réelle.
+> **Scientific scope.** The controller is inspired by Zidani et al. [1], particularly the combination of Lyapunov control and sliding-mode control at the dynamic level. On this robot, the available control input is a velocity command. The dynamic loop generates a desired acceleration, which is converted into a velocity command using an identified model. Motor torques are neither directly commanded nor measured. The ideal proofs below do not constitute a proof of global stability for the real implementation.
 
-## Sommaire
+## Table of Contents
 
-1. [Objectifs et référence scientifique](#1-objectifs-et-référence-scientifique)
-2. [Notations et modèle cinématique](#2-notations-et-modèle-cinématique)
-3. [Schéma de la boucle](#3-schéma-de-la-boucle)
-4. [Erreurs et commande cinématique](#4-erreurs-et-commande-cinématique)
-5. [Analyse de Lyapunov et convergence](#5-analyse-de-lyapunov-et-convergence)
-6. [Commande dynamique régularisée](#6-commande-dynamique-régularisée)
-7. [Identification et interface de vitesse](#7-identification-et-interface-de-vitesse)
-8. [Trajectoires de référence](#8-trajectoires-de-référence)
-9. [Perturbations et robustesse](#9-perturbations-et-robustesse)
-10. [Architecture et mesures](#10-architecture-et-mesures)
+1. [Objectives and scientific reference](#1-objectives-and-scientific-reference)
+2. [Notation and kinematic model](#2-notation-and-kinematic-model)
+3. [Control-loop diagram](#3-control-loop-diagram)
+4. [Errors and kinematic control](#4-errors-and-kinematic-control)
+5. [Lyapunov analysis and convergence](#5-lyapunov-analysis-and-convergence)
+6. [Regularized dynamic control](#6-regularized-dynamic-control)
+7. [Identification and velocity interface](#7-identification-and-velocity-interface)
+8. [Reference trajectories](#8-reference-trajectories)
+9. [Disturbances and robustness](#9-disturbances-and-robustness)
+10. [Architecture and measurements](#10-architecture-and-measurements)
 11. [Configuration](#11-configuration)
-12. [Compilation et lancement](#12-compilation-et-lancement)
-13. [Visualisation et analyse](#13-visualisation-et-analyse)
-14. [Résultats expérimentaux](#14-résultats-expérimentaux)
-15. [Limites et validation à compléter](#15-limites-et-validation-à-compléter)
-16. [Références](#16-références)
+12. [Build and launch](#12-build-and-launch)
+13. [Visualization and analysis](#13-visualization-and-analysis)
+14. [Experimental results](#14-experimental-results)
+15. [Limitations and further validation](#15-limitations-and-further-validation)
+16. [References](#16-references)
 
-## 1. Objectifs et référence scientifique
+## 1. Objectives and scientific reference
 
-L'objectif est de suivre une **trajectoire paramétrée dans le temps**, pas uniquement de rejoindre une courbe géométrique. Une position correcte atteinte avec retard constitue donc une erreur de suivi.
+The objective is to track a **trajectory parameterized over time**, not merely to reach a geometric curve. Therefore, reaching the correct position with a delay still constitutes a tracking error.
 
-L'article de référence [1] présente une cascade cinématique/dynamique, avec une commande dynamique utilisant Lyapunov et le mode glissant. Il considère une action en couple et présente des résultats de simulation. Le présent projet utilise sa structure comme point de départ, avec les adaptations suivantes :
+The reference paper [1] presents a kinematic/dynamic cascade, with a dynamic controller using Lyapunov theory and sliding-mode control. It considers torque control and presents simulation results. This project uses its structure as a starting point, with the following adaptations:
 
-| Élément | Choix du projet |
+| Element | Project choice |
 |---|---|
-| Erreur de pose | Exprimée dans le repère du robot |
-| Boucle externe | Produit des vitesses cibles à partir des erreurs de pose |
-| Boucle interne | Produit des accélérations désirées à partir des erreurs de vitesse |
-| Terme robuste | Saturation continue avec couche limite |
-| Action sur le robot | Consignes de vitesse transmises au pilote existant |
-| Modèle d'actionnement | Deux modèles empiriques du premier ordre avec retard |
-| Validation | Suivi odométrique, gyroscope, intégrité des journaux et chronométrage |
+| Pose error | Expressed in the robot frame |
+| Outer loop | Generates target velocities from pose errors |
+| Inner loop | Generates desired accelerations from target-velocity errors |
+| Robust term | Continuous saturation with a boundary layer |
+| Action on the robot | Velocity commands sent to the existing driver |
+| Actuation model | Two empirical first-order models with delay |
+| Validation | Odometry tracking, gyroscope, log integrity, and timing |
 
-Les équations et démonstrations de ce README sont formulées dans les conventions du code. Leur numérotation n'est pas celle de l'article. Aucun résultat de convergence du papier n'est transposé automatiquement au Burger.
+The equations and proofs in this README use the conventions of the code. Their numbering does not match that of the paper. No convergence result from the paper is automatically transferred to the Burger.
 
-## 2. Notations et modèle cinématique
+## 2. Notation and kinematic model
 
-### 2.1 Repères et grandeurs
+### 2.1 Frames and quantities
 
-On considère un sol plan et le point $P$ situé au milieu de l'essieu moteur. Les roues roulent sans glissement latéral dans le modèle idéal.
+We consider a flat ground surface and the point $P$ located at the midpoint of the drive axle. In the ideal model, the wheels roll without lateral slipping.
 
-| Symbole | Définition | Unité |
+| Symbol | Definition | Unit |
 |---|---|---|
-| $q=(x,y,\theta)^\mathsf T$ | Pose de $P$ dans le repère fixe | m, m, rad |
-| $q_r=(x_r,y_r,\theta_r)^\mathsf T$ | Pose de référence | m, m, rad |
-| $\nu=(v,\omega)^\mathsf T$ | Vitesses longitudinale et angulaire | m/s, rad/s |
-| $\nu_r=(v_r,\omega_r)^\mathsf T$ | Vitesses de référence | m/s, rad/s |
-| $\nu_c$ | Vitesses demandées par la boucle cinématique | m/s, rad/s |
-| $\varepsilon=\nu-\nu_c$ | Erreur dynamique idéale | m/s, rad/s |
-| $a^*$ | Accélérations demandées par la boucle dynamique | m/s², rad/s² |
-| $z$ | État intégré de l'interface | m/s, rad/s |
-| $u=(u_v,u_\omega)^\mathsf T$ | Consignes envoyées à la chaîne de vitesse | m/s, rad/s |
+| $q=(x,y,\theta)^\mathsf T$ | Pose of $P$ in the fixed frame | m, m, rad |
+| $q_r=(x_r,y_r,\theta_r)^\mathsf T$ | Reference pose | m, m, rad |
+| $\nu=(v,\omega)^\mathsf T$ | Longitudinal and angular velocities | m/s, rad/s |
+| $\nu_r=(v_r,\omega_r)^\mathsf T$ | Reference velocities | m/s, rad/s |
+| $\nu_c$ | Velocities requested by the kinematic loop | m/s, rad/s |
+| $\varepsilon=\nu-\nu_c$ | Ideal dynamic error | m/s, rad/s |
+| $a^*$ | Accelerations requested by the dynamic loop | m/s², rad/s² |
+| $z$ | Integrated state of the interface | m/s, rad/s |
+| $u=(u_v,u_\omega)^\mathsf T$ | Commands sent to the velocity chain | m/s, rad/s |
 
-En fonctionnement, la pose provient de l'odométrie ; le retour de vitesse est constitué de la vitesse longitudinale odométrique filtrée et du gyroscope filtré. Ces estimations ne sont pas une mesure indépendante du déplacement au sol.
+During operation, the pose comes from odometry; the velocity feedback consists of filtered longitudinal odometry velocity and filtered gyroscope measurements. These estimates are not an independent measurement of the robot's ground displacement.
 
-### 2.2 Contrainte non holonomique
+### 2.2 Nonholonomic constraint
 
-Dans une base fixe orthonormée, les directions avant et gauche du robot sont :
+In an orthonormal fixed basis, the robot's forward and left directions are:
 
 $$
 \mathbf u=\begin{bmatrix}\cos\theta\\\sin\theta\end{bmatrix},
@@ -75,68 +75,68 @@ $$
 \mathbf n=\begin{bmatrix}-\sin\theta\\\cos\theta\end{bmatrix}.
 $$
 
-**Hypothèse physique :** la vitesse relative au sol du point matériel de chaque roue en contact est nulle à l'instant de contact. Ce n'est pas l'affirmation qu'un même point matériel reste immobile à tout instant.
+**Physical assumption:** the ground-relative velocity of the material point of each wheel in contact with the ground is zero at the instant of contact. This does not mean that the same material point remains stationary at all times.
 
-Pour une roue, la vitesse de contact est la somme de la vitesse de $P$ et des contributions dues à la rotation du châssis et de la roue. Dans la géométrie d'un essieu différentiel, ces contributions sont longitudinales. Il existe donc un scalaire $c$ tel que :
+For a wheel, the contact-point velocity is the sum of the velocity of $P$ and the contributions due to chassis and wheel rotation. In differential-axle geometry, these contributions are longitudinal. There is therefore a scalar $c$ such that:
 
 $$
 \mathbf v_Q=\mathbf v_P+c\mathbf u=\mathbf 0.
 $$
 
-Le produit scalaire avec $\mathbf n$ est une opération linéaire valide sur cette égalité. Puisque $\mathbf n^\mathsf T\mathbf u=0$, il donne :
+Taking the dot product with $\mathbf n$ is a valid linear operation on this equality. Since $\mathbf n^\mathsf T\mathbf u=0$, it gives:
 
 $$
 \boxed{-\dot x\sin\theta+\dot y\cos\theta=0.}
 $$
 
-Cette égalité exprime l'absence de vitesse latérale de $P$. C'est une **conséquence** du non-glissement ; elle ne décrit pas à elle seule toutes les conditions de roulement longitudinal.
+This equality expresses the absence of lateral velocity at $P$. It is a **consequence** of no-slip rolling; by itself, it does not describe all longitudinal rolling conditions.
 
-En définissant $v=\mathbf u^\mathsf T\mathbf v_P$ et $\omega=\dot\theta$, on obtient :
+By defining $v=\mathbf u^\mathsf T\mathbf v_P$ and $\omega=\dot\theta$, we obtain:
 
 $$
 \boxed{\dot x=v\cos\theta,\qquad \dot y=v\sin\theta,\qquad\dot\theta=\omega.}
 $$
 
-Le caractère non holonomique signifie ici que la contrainte porte sur les vitesses et ne se réduit pas à une contrainte de position $F(x,y,\theta)=0$. Par exemple, les directions admissibles $g_1=(\cos\theta,\sin\theta,0)$ et $g_2=(0,0,1)$ ont un crochet $[g_1,g_2]=(\sin\theta,-\cos\theta,0)$ hors de leur espace engendré : la distribution n'est pas intégrable. Le robot peut atteindre une position latéralement décalée par une manœuvre, sans pouvoir effectuer une translation latérale instantanée.
+The nonholonomic nature means here that the constraint applies to velocities and cannot be reduced to a position constraint $F(x,y,\theta)=0$. For example, the admissible directions $g_1=(\cos\theta,\sin\theta,0)$ and $g_2=(0,0,1)$ have a bracket $[g_1,g_2]=(\sin\theta,-\cos\theta,0)$ outside their span: the distribution is not integrable. The robot can reach a laterally offset position through a maneuver, without being able to perform an instantaneous lateral translation.
 
-## 3. Schéma de la boucle
+## 3. Control-loop diagram
 
 ```mermaid
 flowchart TD
-  R["Référence : pose, vitesses, accélérations"] --> K["Erreur de pose et loi cinématique"]
-  K -->|"Cible et dérivée"| D["Loi dynamique régularisée"]
-  D -->|"Accélération désirée"| I["Interface identifiée et limites"]
-  I --> S["Addition des perturbations de consigne"]
-  X["Sinusoïdes connues"] --> S
-  S --> G["Relais de contrôle des commandes"]
-  G --> B["Pilote, régulateurs moteurs et robot"]
-  B --> M["Odométrie et IMU"]
+  R["Reference: pose, velocities, accelerations"] --> K["Pose error and kinematic law"]
+  K -->|"Target and derivative"| D["Regularized dynamic law"]
+  D -->|"Desired acceleration"| I["Identified interface and limits"]
+  I --> S["Addition of command disturbances"]
+  X["Known sinusoids"] --> S
+  S --> G["Command guard"]
+  G --> B["Driver, motor controllers, and robot"]
+  B --> M["Odometry and IMU"]
   M -->|"Pose"| K
-  M --> F["Filtres des vitesses"]
-  F -->|"Vitesses mesurées"| D
-  F -->|"Dérivée analytique de la cible"| K
+  M --> F["Velocity filters"]
+  F -->|"Measured velocities"| D
+  F -->|"Analytical target derivative"| K
 ```
 
-La référence définit le mouvement souhaité. La boucle cinématique corrige la pose ; la boucle dynamique corrige la réalisation des vitesses cibles. L'interface transforme les accélérations en commandes compatibles avec le matériel. Le relais peut refuser une commande ou désactiver le mouvement : il ne fait pas partie de la preuve idéale de convergence.
+The reference defines the desired motion. The kinematic loop corrects the pose; the dynamic loop corrects the realization of the target velocities. The interface converts accelerations into commands compatible with the hardware. The guard can reject a command or disable motion: it is not part of the ideal convergence proof.
 
-## 4. Erreurs et commande cinématique
+## 4. Errors and kinematic control
 
-### 4.1 Changement de coordonnées
+### 4.1 Coordinate transformation
 
-Le déplacement vers la référence est $\Delta p=(x_r-x,y_r-y)^\mathsf T$. La matrice
+The displacement to the reference is $\Delta p=(x_r-x,y_r-y)^\mathsf T$. The matrix
 
 $$
 R(\theta)=\begin{bmatrix}\cos\theta&-\sin\theta\\\sin\theta&\cos\theta\end{bmatrix}
 $$
 
-transforme les coordonnées du repère robot vers le repère fixe. Comme $R^{-1}=R^\mathsf T$, les coordonnées de $\Delta p$ dans le repère robot sont :
+transforms coordinates from the robot frame to the fixed frame. Since $R^{-1}=R^\mathsf T$, the coordinates of $\Delta p$ in the robot frame are:
 
 $$
 \begin{bmatrix}e_1\\e_2\end{bmatrix}=R(\theta)^\mathsf T\Delta p,
 \qquad e_3=\operatorname{atan2}(\sin(\theta_r-\theta),\cos(\theta_r-\theta)).
 $$
 
-Donc :
+Therefore:
 
 $$
 \boxed{\begin{aligned}
@@ -145,11 +145,11 @@ e_2&=-\sin\theta(x_r-x)+\cos\theta(y_r-y).
 \end{aligned}}
 $$
 
-Seul $\theta$ intervient dans cette rotation parce que le déplacement est exprimé dans **le repère du robot réel**. L'orientation de référence intervient dans $e_3$ et dans l'évolution de la référence. Il n'est pas nécessaire de supposer $\theta=\theta_r$.
+Only $\theta$ is involved in this rotation because the displacement is expressed in **the actual robot frame**. The reference orientation appears in $e_3$ and in the evolution of the reference. There is no need to assume $\theta=\theta_r$.
 
-### 4.2 Dynamique des erreurs
+### 4.2 Error dynamics
 
-En dérivant les expressions précédentes et en utilisant les modèles cinématiques du robot et de la référence :
+By differentiating the previous expressions and using the kinematic models of the robot and the reference:
 
 $$
 \boxed{\begin{aligned}
@@ -159,22 +159,22 @@ $$
 \end{aligned}}
 $$
 
-La dernière identité est locale sur une représentation continue de l'angle, hors coupure de la fonction de normalisation. Les sinus et cosinus restent bien définis sur le cercle.
+The last identity is local on a continuous representation of the angle, except at the discontinuity of the normalization function. The sine and cosine remain well-defined on the circle.
 
-### 4.3 Loi de commande
+### 4.3 Control law
 
-La cible non limitée est :
+The unconstrained target is:
 
 $$
 \boxed{v_c=v_r\cos e_3+k_1e_1,\qquad
 \omega_c=\omega_r+k_2v_re_2+k_3\sin e_3,}
 $$
 
-avec $k_1,k_2,k_3>0$. Le terme $k_1e_1$ corrige l'écart longitudinal ; les deux termes supplémentaires de $\omega_c$ corrigent l'écart latéral et l'orientation.
+with $k_1,k_2,k_3>0$. The term $k_1e_1$ corrects the longitudinal error; the two additional terms in $\omega_c$ correct the lateral and orientation errors.
 
-Le code projette ensuite chaque cible dans son domaine autorisé. Les preuves idéales qui suivent supposent cette projection inactive.
+The code then projects each target onto its allowed range. The ideal proofs that follow assume this projection is inactive.
 
-Les dérivées utilisées par la boucle dynamique sont calculées analytiquement :
+The derivatives used by the dynamic loop are calculated analytically:
 
 $$
 \begin{aligned}
@@ -183,37 +183,37 @@ $$
 \end{aligned}
 $$
 
-Dans le code, les vitesses des identités de $\dot e$ sont remplacées par les mesures filtrées. Hors des bornes de projection, la dérivée de cible est mise à zéro ; à la frontière, une dérivée dirigée vers l'extérieur est annulée. La cible projetée est différentiable presque partout, pas nécessairement aux changements de régime.
+In the code, the velocities in the $\dot e$ identities are replaced by filtered measurements. Outside the projection limits, the target derivative is set to zero; at the boundary, an outward-pointing derivative is cancelled. The projected target is differentiable almost everywhere, but not necessarily at regime changes.
 
-## 5. Analyse de Lyapunov et convergence
+## 5. Lyapunov analysis and convergence
 
-### 5.1 Rappels et portée des théorèmes
+### 5.1 Definitions and scope of the theorems
 
-**Définition — stabilité de Lyapunov.** Un équilibre est stable si toute trajectoire initialement assez proche reste aussi proche que souhaité. Il est asymptotiquement stable s'il est stable et si les trajectoires d'un voisinage convergent vers lui.
+**Definition — Lyapunov stability.** An equilibrium is stable if every trajectory starting sufficiently close remains as close as desired. It is asymptotically stable if it is stable and trajectories in a neighborhood converge to it.
 
-**Théorème direct, version locale autonome.** Pour un système suffisamment régulier possédant l'équilibre zéro, une fonction $V$ continûment différentiable, définie positive et telle que $\dot V\le0$ établit la stabilité locale. Si $\dot V$ est définie négative, elle établit la stabilité asymptotique locale. Pour un système dépendant du temps, des conditions uniformes supplémentaires sont nécessaires.
+**Direct method, local autonomous version.** For a sufficiently regular system with the zero equilibrium, a continuously differentiable, positive-definite function $V$ satisfying $\dot V\le0$ establishes local stability. If $\dot V$ is negative definite, it establishes local asymptotic stability. For a time-dependent system, additional uniformity conditions are required.
 
-**Principe de LaSalle, version autonome.** Sur un ensemble compact positivement invariant, si $\dot V\le0$, les trajectoires approchent le plus grand ensemble invariant inclus dans $\{\dot V=0\}$. Ce principe ne dit pas que tout point où $\dot V=0$ est un équilibre, ni que cet ensemble est réduit à zéro.
+**LaSalle's invariance principle, autonomous version.** On a compact positively invariant set, if $\dot V\le0$, trajectories approach the largest invariant set contained in $\{\dot V=0\}$. This principle does not state that every point where $\dot V=0$ is an equilibrium, nor that this set is reduced to zero.
 
-**Lemme de Barbalat.** Une fonction uniformément continue dont l'intégrale sur $[0,\infty)$ converge tend vers zéro. Une utilisation fréquente consiste à établir l'intégrabilité d'un carré et la régularité de ses variations.
+**Barbalat's lemma.** A uniformly continuous function whose integral over $[0,\infty)$ converges tends to zero. A common application is to establish the integrability of a square and the regularity of its variations.
 
-La stabilité n'est pas la commandabilité : la première décrit l'évolution sous une commande donnée ; la seconde concerne les états accessibles par des commandes admissibles.
+Stability is not controllability: the former describes the evolution under a given control input; the latter concerns the states that can be reached using admissible control inputs.
 
-### 5.2 Construction de la fonction candidate
+### 5.2 Candidate function construction
 
-On choisit :
+We choose:
 
 $$
 \boxed{L(e)=\tfrac12(e_1^2+e_2^2)+\frac{1-\cos e_3}{k_2}.}
 $$
 
-**Choix de conception.** Les termes quadratiques mesurent la position. Le terme $1-\cos e_3$ respecte la périodicité de l'angle et sa dérivée produit $\sin e_3$. Le coefficient $1/k_2$ permet une compensation exacte avec le terme latéral de la loi de commande.
+**Design choice.** The quadratic terms measure position. The term $1-\cos e_3$ respects the periodicity of the angle, and its derivative produces $\sin e_3$. The coefficient $1/k_2$ allows exact cancellation with the lateral term of the control law.
 
-Près de zéro, $1-\cos e_3=e_3^2/2+O(e_3^4)$ : $L$ est localement définie positive. En traitant les radians comme sans dimension, $k_2$ a l'unité m⁻² et tous les termes de $L$ ont l'unité m². Ce n'est pas une énergie mécanique.
+Near zero, $1-\cos e_3=e_3^2/2+O(e_3^4)$: $L$ is locally positive definite. Treating radians as dimensionless, $k_2$ has units m⁻² and all terms in $L$ have units m². This is not mechanical energy.
 
-### 5.3 Calcul de la dérivée
+### 5.3 Derivative calculation
 
-Sous l'hypothèse idéale $v=v_c$, $\omega=\omega_c$ :
+Under the ideal assumption $v=v_c$, $\omega=\omega_c$:
 
 $$
 \begin{aligned}
@@ -227,180 +227,180 @@ $$
 \end{aligned}
 $$
 
-Les termes $\omega e_1e_2$ se compensent par la géométrie ; les termes $v_re_2\sin e_3$ se compensent par le choix du contrôleur et de $L$.
+The terms $\omega e_1e_2$ cancel due to the geometry; the terms $v_re_2\sin e_3$ cancel due to the choice of controller and $L$.
 
-**Conclusion immédiate :** $L$ ne croît pas. **Conclusion non immédiate :** $e_2\to0$. La dérivée est seulement semi-définie négative et ne contient pas $e_2^2$.
+**Immediate conclusion:** $L$ does not increase. **Non-immediate conclusion:** $e_2\to0$. The derivative is only negative semidefinite and does not contain $e_2^2$.
 
-### 5.4 Un cas où la convergence est démontrable
+### 5.4 A case in which convergence can be proven
 
-Considérons le cas idéal autonome $v_r=v_0>0$, $\omega_r=\omega_0$ constants. Choisissons un sous-niveau $L\le c<2/k_2$ autour de $e_3=0$. Il est compact et invariant et exclut l'orientation opposée $e_3=\pi$.
+Consider the ideal autonomous case $v_r=v_0>0$, $\omega_r=\omega_0$ constant. Choose a sublevel set $L\le c<2/k_2$ around $e_3=0$. It is compact and invariant and excludes the opposite orientation $e_3=\pi$.
 
-Dans ce domaine, $\dot L=0$ impose $e_1=0$ et $e_3=0$. Pour y rester, il faut aussi $\dot e_3=0$. Or :
+In this domain, $\dot L=0$ implies $e_1=0$ and $e_3=0$. To remain there, $\dot e_3=0$ is also required. However:
 
 $$
 \dot e_3=-k_2v_0e_2 \quad\Longrightarrow\quad e_2=0.
 $$
 
-Le plus grand ensemble invariant est donc l'origine. **LaSalle établit la convergence locale asymptotique dans ce cas idéal.**
+The largest invariant set is therefore the origin. **LaSalle establishes local asymptotic convergence in this ideal case.**
 
-Pour une référence variable, il faut une analyse non autonome et des hypothèses d'excitation et de régularité adaptées. Pour nos parcours de durée finie, $v_r$ devient nul à l'arrêt : un écart latéral résiduel peut subsister. On ne déduit donc pas de ce calcul une convergence asymptotique globale de tous les essais réels.
+For a time-varying reference, a non-autonomous analysis and appropriate excitation and regularity assumptions are required. For our finite-duration paths, $v_r$ becomes zero at the stop: a residual lateral error may remain. Therefore, this calculation does not imply global asymptotic convergence for all real-world trials.
 
-### 5.5 Effet de l'erreur de vitesse
+### 5.5 Effect of velocity error
 
-Si $v=v_c+\varepsilon_v$ et $\omega=\omega_c+\varepsilon_\omega$, alors :
+If $v=v_c+\varepsilon_v$ and $\omega=\omega_c+\varepsilon_\omega$, then:
 
 $$
 \boxed{\dot L=-k_1e_1^2-\frac{k_3}{k_2}\sin^2e_3
 -e_1\varepsilon_v-\frac{\sin e_3}{k_2}\varepsilon_\omega.}
 $$
 
-Les deux derniers termes peuvent être positifs. Ils motivent une boucle interne pour réduire les erreurs de vitesse. La simple juxtaposition de deux boucles stables ne suffit pas à démontrer la stabilité de leur cascade avec retards et saturations.
+The last two terms may be positive. They motivate an inner loop to reduce velocity errors. Simply combining two stable loops is not sufficient to prove the stability of their cascade with delays and saturations.
 
-## 6. Commande dynamique régularisée
+## 6. Regularized dynamic control
 
-### 6.1 Loi implémentée
+### 6.1 Implemented law
 
-La boucle interne utilise :
+The inner loop uses:
 
 $$
 \boxed{a^*=\dot\nu_c-\Lambda\varepsilon-P\operatorname{sat}(\varepsilon/\phi),}
 $$
 
-avec $\Lambda=\mathrm{diag}(\lambda_v,\lambda_\omega)$, $P=\mathrm{diag}(\rho_v,\rho_\omega)$ et, composante par composante :
+with $\Lambda=\mathrm{diag}(\lambda_v,\lambda_\omega)$, $P=\mathrm{diag}(\rho_v,\rho_\omega)$ and, component-wise:
 
 $$
 \operatorname{sat}(s)=\begin{cases}-1&s<-1,\\s&|s|\le1,\\1&s>1.\end{cases}
 $$
 
-Le terme anticipatif $\dot\nu_c$ suit les variations de cible ; le terme linéaire amortit l'erreur ; le terme saturé fournit une correction bornée. $\phi_i$ définit la largeur de la couche limite. Le remplacement de la fonction signe par une saturation réduit la discontinuité de commande, sans garantir l'absence de toute oscillation.
+The feedforward term $\dot\nu_c$ follows target variations; the linear term damps the error; the saturated term provides a bounded correction. $\phi_i$ defines the boundary-layer width. Replacing the sign function with saturation reduces command discontinuity, without guaranteeing the absence of all oscillations.
 
-### 6.2 Résultat idéal par axe
+### 6.2 Ideal result per axis
 
-Supposons pour un axe $i$ une réalisation parfaite $\dot\nu_i=a_i^*+w_i$, où $w_i$ est une perturbation d'accélération. Alors :
+Assume for an axis $i$ a perfect realization $\dot\nu_i=a_i^*+w_i$, where $w_i$ is an acceleration disturbance. Then:
 
 $$
 \dot\varepsilon_i=-\lambda_i\varepsilon_i-
 \rho_i\operatorname{sat}(\varepsilon_i/\phi_i)+w_i.
 $$
 
-Pour $W_i=\varepsilon_i^2/2$ :
+For $W_i=\varepsilon_i^2/2$:
 
 $$
 \dot W_i=-\lambda_i\varepsilon_i^2-
 \rho_i\varepsilon_i\operatorname{sat}(\varepsilon_i/\phi_i)+\varepsilon_iw_i.
 $$
 
-Sans perturbation, $\dot W_i\le-2\lambda_iW_i$ et donc :
+Without disturbance, $\dot W_i\le-2\lambda_iW_i$ and therefore:
 
 $$
 |\varepsilon_i(t)|\le |\varepsilon_i(0)|e^{-\lambda_i t}.
 $$
 
-Si $|w_i|\le\overline w_i$, hors de la couche limite :
+If $|w_i|\le\overline w_i$, outside the boundary layer:
 
 $$
 \dot W_i\le-\lambda_i\varepsilon_i^2-(\rho_i-\overline w_i)|\varepsilon_i|.
 $$
 
-Le choix $\rho_i>\overline w_i$ constitue une condition suffisante de décroissance stricte hors de la couche. À l'intérieur :
+The choice $\rho_i>\overline w_i$ is a sufficient condition for strict decrease outside the layer. Inside:
 
 $$
 \dot\varepsilon_i=-(\lambda_i+\rho_i/\phi_i)\varepsilon_i+w_i.
 $$
 
-Si la couche est atteinte et reste invariante, on obtient une borne ultime :
+If the layer is reached and remains invariant, an ultimate bound is obtained:
 
 $$
 \limsup_{t\to\infty}|\varepsilon_i(t)|\le
 \frac{\overline w_i}{\lambda_i+\rho_i/\phi_i}.
 $$
 
-**Limite de cette analyse :** les gains configurés ne proviennent pas d'une borne expérimentale certifiée de $w_i$. Les perturbations injectées en vitesse ne sont pas directement ce $w_i$. L'interface réelle ne réalise pas exactement $\dot\nu=a^*$.
+**Limitation of this analysis:** the configured gains do not come from a certified experimental bound on $w_i$. The injected velocity disturbances are not directly this $w_i$. The real interface does not exactly realize $\dot\nu=a^*$.
 
-## 7. Identification et interface de vitesse
+## 7. Identification and velocity interface
 
-### 7.1 Origine du modèle
+### 7.1 Model origin
 
-Pour chaque axe, on approche la chaîne complète entre commande et mesure par :
+For each axis, the complete command-to-measurement chain is approximated by:
 
 $$
 \boxed{T_i\dot\nu_i(t)+\nu_i(t)=K_i u_i(t-d_i).}
 $$
 
-C'est un **modèle empirique du premier ordre avec retard**, choisi pour représenter un gain statique, une réponse progressive et une latence. Il inclut les régulateurs moteurs déjà présents ; ce n'est pas une équation de couple issue du papier.
+This is an **empirical first-order model with delay**, chosen to represent a static gain, a gradual response, and latency. It includes the existing motor controllers; it is not a torque equation taken from the paper.
 
-Pour un échelon $U$, depuis le repos, le modèle prédit après le retard :
+For a step input $U$, starting from rest, the model predicts after the delay:
 
 $$
 \nu_i(t)=K_iU\left(1-e^{-(t-d_i)/T_i}\right),\qquad t\ge d_i.
 $$
 
-Ainsi $K_i$ est le rapport final sortie/entrée, $T_i$ le temps nécessaire après le retard pour atteindre 63,2 % de la valeur finale et $d_i$ le retard apparent. Cette réponse à un échelon explique les paramètres ; les essais à rampes ont été ajustés par simulation du signal enregistré.
+Thus, $K_i$ is the final output/input ratio, $T_i$ is the time required after the delay to reach 63.2% of the final value, and $d_i$ is the apparent delay. This step response explains the parameters; the ramp tests were fitted by simulation of the recorded signal.
 
-### 7.2 Procédure numérique retrouvée dans les analyses
+### 7.2 Numerical procedure recovered from the analyses
 
-Pour les commandes brutes et une approximation quantifiée, les scripts simulent le modèle puis minimisent :
+For raw commands and a quantized approximation, the scripts simulate the model and minimize:
 
 $$
 J(K,T,d)=\sum_{j\in\mathcal I_{\rm ajustement}}
 \left[\widehat\nu(t_j;K,T,d)-\nu_{\rm mes}(t_j)\right]^2.
 $$
 
-Les trois paramètres sont ajustés **ensemble**, par `scipy.optimize.least_squares`, sous les bornes $K\in[0.5,1.5]$, $T\in[0.005,1]$ s et $d\in[0,0.6]$ s, avec plusieurs initialisations du retard. Ces bornes sont des choix numériques, pas des intervalles de confiance.
+The three parameters are fitted **together**, using `scipy.optimize.least_squares`, with bounds $K\in[0.5,1.5]$, $T\in[0.005,1]$ s, and $d\in[0,0.6]$ s, using several initial delay values. These bounds are numerical choices, not confidence intervals.
 
-La commande est reconstruite par maintien de la dernière valeur connue sur une grille. La variante quantifiée utilise :
+The command is reconstructed by holding the last known value on a grid. The quantized variant uses:
 
 $$
 Q(u)=\operatorname{trunc}(100u)/100,
 $$
 
-comme approximation de la conversion du pilote. Le retard est évalué par interpolation sur la grille. Le modèle discret utilisé est :
+as an approximation of the driver conversion. The delay is evaluated by interpolation on the grid. The discrete model used is:
 
 $$
 \widehat\nu_{k+1}=a\widehat\nu_k+K(1-a)u_{d,k},\qquad a=e^{-h/T}.
 $$
 
-L'état initial simulé est nul. Les prédictions sont interpolées aux dates de mesure ; aucune dérivation numérique de la vitesse mesurée n'est nécessaire.
+The simulated initial state is zero. Predictions are interpolated at the measurement timestamps; no numerical differentiation of the measured velocity is required.
 
-| Axe | Données et signal retenus | Ajustement / vérification |
+| Axis | Selected data and signal | Fitting / validation |
 |---|---|---|
-| Translation | Dernière tentative retenue de `identification_burger_01`, moyenne des deux retours de vitesse de roues, commande quantifiée | Grille 5 ms ; ajustement $0\le t<17.6$ s ; vérification $17.6\le t<27.2$ s |
-| Rotation | `identification_rotation_01_export`, gyroscope IMU, commande quantifiée | Grille 2,5 ms ; ajustement $0\le t<32$ s ; vérification $32\le t<50$ s |
+| Translation | Last retained attempt of `identification_burger_01`, average of the two wheel-velocity feedback signals, quantized command | 5 ms grid; fit $0\le t<17.6$ s; validation $17.6\le t<27.2$ s |
+| Rotation | `identification_rotation_01_export`, IMU gyroscope, quantized command | 2.5 ms grid; fit $0\le t<32$ s; validation $32\le t<50$ s |
 
-Les paramètres utilisés sont :
+The parameters used are:
 
-| Axe | $K$ | $T$ (s) | $d$ (s) |
+| Axis | $K$ | $T$ (s) | $d$ (s) |
 |---|---:|---:|---:|
 | Translation | 0.9778083451 | 0.0670879121 | 0.0747534271 |
 | Rotation | 0.97181 | 0.05108 | 0.10750 |
 
-La translation correspond à l'entrée `wheel_velocity_average_quantized_cmd` de `model_results.json`. La rotation correspond à `imu_quantized` de `fit_results.json`, arrondie dans le YAML.
+The translation corresponds to the `wheel_velocity_average_quantized_cmd` input in `model_results.json`. The rotation corresponds to `imu_quantized` in `fit_results.json`, rounded in the YAML file.
 
-| Vérification du modèle | RMSE |
+| Model validation | RMSE |
 |---|---:|
-| Translation, troisième palier réservé du premier enregistrement | 0.001742 m/s |
-| Translation, deuxième enregistrement, paramètres inchangés | 0.001288 m/s |
-| Rotation, deux dernières rotations réservées | 0.021265 rad/s |
+| Translation, third reserved plateau of the first recording | 0.001742 m/s |
+| Translation, second recording, unchanged parameters | 0.001288 m/s |
+| Rotation, last two reserved rotations | 0.021265 rad/s |
 
-**Réserve sur les unités :** l'analyse de translation a utilisé les valeurs de `/joint_states.velocity` comme des vitesses tangentielles, après constat de cohérence numérique. Leur convention doit être confirmée sur le pilote installé : un champ de vitesse d'articulation ne garantit pas des m/s. La boucle utilise ensuite une vitesse odométrique filtrée ; les erreurs de mesure et les filtres constituent donc un écart supplémentaire au modèle identifié.
+**Unit caveat:** the translation analysis used the values of `/joint_states.velocity` as tangential velocities, after observing numerical consistency. Their convention must be confirmed on the installed driver: an articulation-velocity field does not guarantee units of m/s. The loop subsequently uses filtered odometry velocity; measurement errors and filters therefore introduce an additional deviation from the identified model.
 
-Les scripts sources retrouvés sont `bag_analysis/fit.py`, `bag_analysis_02/validate.py` et `rotation_analysis/fit_rotation.py` dans les archives d'analyse du projet. Ces archives ne sont pas incluses automatiquement dans le package ROS. Pour une reproductibilité complète du dépôt publié, joindre les scripts, les résultats JSON et des données exportées avec leur provenance. Les valeurs sont traçables aux résultats retrouvés, mais aucune incertitude statistique sur les paramètres n'a été calculée.
+The recovered source scripts are `bag_analysis/fit.py`, `bag_analysis_02/validate.py`, and `rotation_analysis/fit_rotation.py` in the analysis archives of the project. These archives are not automatically included in the ROS package. For full reproducibility of the published repository, include the scripts, JSON results, and exported data with their provenance. The values are traceable to the recovered results, but no statistical uncertainty on the parameters has been calculated.
 
-### 7.3 Construction de l'interface
+### 7.3 Interface construction
 
-Sans retard ni limites, considérons :
+Without delay or limits, consider:
 
 $$
 T_i\dot\nu_i+\nu_i=K_iu_i.
 $$
 
-On introduit un état de référence intégré $z_i$ et on définit :
+We introduce an integrated reference state $z_i$ and define:
 
 $$
 \boxed{\dot z_i=a_i^*,\qquad u_i=\frac{z_i+T_i a_i^*}{K_i}.}
 $$
 
-En posant $\delta_i=\nu_i-z_i$ :
+By setting $\delta_i=\nu_i-z_i$:
 
 $$
 T_i\dot\delta_i+\delta_i=0,
@@ -408,22 +408,22 @@ T_i\dot\delta_i+\delta_i=0,
 \delta_i(t)=\delta_i(0)e^{-t/T_i}.
 $$
 
-Si $\delta_i(0)=0$, le modèle idéal donne $\nu_i=z_i$ et $\dot\nu_i=a_i^*$. Sinon, l'écart décroît exponentiellement. **C'est cette propriété qui justifie l'interface dans le modèle sans retard.**
+If $\delta_i(0)=0$, the ideal model gives $\nu_i=z_i$ and $\dot\nu_i=a_i^*$. Otherwise, the difference decays exponentially. **This property justifies the interface in the no-delay model.**
 
-$z_i$ est un état intégré, pas la vitesse mesurée. La division par $K_i$ compense le gain ; $T_i a_i^*$ fournit une anticipation de la dynamique du premier ordre.
+$z_i$ is an integrated state, not the measured velocity. Division by $K_i$ compensates for the gain; $T_i a_i^*$ provides anticipation of the first-order dynamics.
 
-### 7.4 Retard et limites de réalisation
+### 7.4 Delay and implementation limits
 
-Avec le retard conservé :
+With the delay retained:
 
 $$
 T_i\dot\delta_i(t)+\delta_i(t)
 =z_i(t-d_i)-z_i(t)+T_i[a_i^*(t-d_i)-a_i^*(t)].
 $$
 
-L'écart ne suit plus une équation homogène. Les paramètres `delay` sont enregistrés, mais le code n'implémente pas une annulation du retard ou un prédicteur de Smith.
+The error no longer follows a homogeneous equation. The `delay` parameters are recorded, but the code does not implement delay cancellation or a Smith predictor.
 
-À chaque pas $\Delta t$, l'interface réalise en pratique :
+At each time step $\Delta t$, the interface practically implements:
 
 $$
 \begin{aligned}
@@ -434,22 +434,22 @@ u_{i,k}^{\rm brut}&=(z_{i,k+1}+T_i a_{i,\rm eff})/K_i.
 \end{aligned}
 $$
 
-La commande subit ensuite des limites d'amplitude et de pente, puis un arrondi à 12 décimales. L'intégrateur borné évite son accumulation hors du domaine autorisé ; il ne constitue pas une preuve générale d'anti-windup de toute la cascade. Les limites finales et la quantification peuvent empêcher la réalisation de l'accélération demandée.
+The command then undergoes amplitude and slew-rate limits, followed by rounding to 12 decimal places. The bounded integrator prevents accumulation outside the permitted range; it does not constitute a general anti-windup proof for the entire cascade. The final limits and quantization may prevent realization of the requested acceleration.
 
-## 8. Trajectoires de référence
+## 8. Reference trajectories
 
-Le repère du parcours est ancré à la pose du robot au départ. L'orientation initiale est choisie pour aligner la tangente avec le robot.
+The path frame is anchored to the robot pose at start-up. The initial orientation is selected to align the tangent with the robot.
 
-Avec une phase $\sigma\in[0,2\pi]$ :
+With a phase $\sigma\in[0,2\pi]$:
 
-| Trajectoire | Coordonnées locales |
+| Trajectory | Local coordinates |
 |---|---|
-| Cercle | $X=R\sin\sigma$, $Y=R(1-\cos\sigma)$ |
-| Huit | $X=a\sin\sigma$, $Y=b\sin(2\sigma)$ |
+| Circle | $X=R\sin\sigma$, $Y=R(1-\cos\sigma)$ |
+| Figure-eight | $X=a\sin\sigma$, $Y=b\sin(2\sigma)$ |
 
-Pour le huit, la rotation d'ancrage est $\theta_0-\operatorname{atan2}(2b,a)$ ; pour le cercle, elle est $\theta_0$.
+For the figure-eight, the anchor rotation is $\theta_0-\operatorname{atan2}(2b,a)$; for the circle, it is $\theta_0$.
 
-Pour une courbe régulière $p(\sigma)$, en notant les dérivées par rapport à $\sigma$ avec une prime :
+For a regular curve $p(\sigma)$, denoting derivatives with respect to $\sigma$ by a prime:
 
 $$
 v_r=\sqrt{X'^2+Y'^2}\,\dot\sigma,
@@ -457,29 +457,29 @@ v_r=\sqrt{X'^2+Y'^2}\,\dot\sigma,
 \omega_r=\frac{X'Y''-Y'X''}{X'^2+Y'^2}\,\dot\sigma.
 $$
 
-Les accélérations sont obtenues par dérivation analytique. Le dénominateur ne s'annule pas pour le huit configuré avec $a,b>0$.
+Accelerations are obtained by analytical differentiation. The denominator does not vanish for the figure-eight configured with $a,b>0$.
 
-Le taux de phase nominal est $\Omega=v_{\max}/R$ pour le cercle et $\Omega=v_{\max}/\sqrt{a^2+4b^2}$ pour le huit. Dans ce dernier cas, `speed` est une borne de vitesse, pas une vitesse curviligne constante.
+The nominal phase rate is $\Omega=v_{\max}/R$ for the circle and $\Omega=v_{\max}/\sqrt{a^2+4b^2}$ for the figure-eight. In the latter case, `speed` is a speed limit, not a constant path speed.
 
-Pendant la rampe initiale de durée $t_r$, avec $s=t/t_r$ :
+During the initial ramp of duration $t_r$, with $s=t/t_r$:
 
 $$
 \dot\sigma=\Omega(3s^2-2s^3),\qquad
 \sigma=\Omega t_r(s^3-\tfrac12s^4).
 $$
 
-La rampe finale est symétrique. La durée du parcours vaut $2\pi/\Omega+t_r$, suivie de `settle` secondes de stabilisation. Par défaut : cercle $R=0.4$ m, huit $a=0.6$ m et $b=0.3$ m, `speed=0.05` m/s, rampes 3 s, stabilisation 3 s. Durées totales : environ **56,3 s** et **112,6 s**.
+The final ramp is symmetric. The path duration is $2\pi/\Omega+t_r$, followed by `settle` seconds of stabilization. Defaults: circle $R=0.4$ m, figure-eight $a=0.6$ m and $b=0.3$ m, `speed=0.05` m/s, 3 s ramps, 3 s stabilization. Total durations: approximately **56.3 s** and **112.6 s**.
 
-## 9. Perturbations et robustesse
+## 9. Disturbances and robustness
 
-Les perturbations sont ajoutées **après l'interface**, avant le relais :
+Disturbances are added **after the interface**, before the guard:
 
 $$
-u_v^{\rm envoyé}=u_v+d_v^{\rm inj},\qquad
-u_\omega^{\rm envoyé}=u_\omega+d_\omega^{\rm inj}.
+u_v^{\rm sent}=u_v+d_v^{\rm inj},\qquad
+u_\omega^{\rm sent}=u_\omega+d_\omega^{\rm inj}.
 $$
 
-Les symboles $d_i^{\rm inj}$ désignent ici une perturbation de consigne, distincte du retard $d_i$ du modèle. En posant $s(t)=\max(0,t-5)$ :
+The symbols $d_i^{\rm inj}$ denote a command disturbance, distinct from the model delay $d_i$. By setting $s(t)=\max(0,t-5)$:
 
 $$
 \begin{aligned}
@@ -488,85 +488,85 @@ d_\omega^{\rm inj}(t)&=0.02E(t)\sin(2\pi s(t)/11).
 \end{aligned}
 $$
 
-Pour $S(x)=3c^2-2c^3$ avec $c=\operatorname{clip}(x,0,1)$, l'enveloppe est $E(t)=S((t-5)/3)S((t_f-t)/3)$, où $t_f$ est la fin du parcours avant stabilisation.
+For $S(x)=3c^2-2c^3$ with $c=\operatorname{clip}(x,0,1)$, the envelope is $E(t)=S((t-5)/3)S((t_f-t)/3)$, where $t_f$ is the end of the path before stabilization.
 
-Modes : `none`, `linear`, `angular`, `both`. L'injection est réduite si nécessaire pour respecter l'enveloppe finale ; le nominal hors enveloppe est un défaut. Une perturbation ne force pas le passage en marche arrière d'une commande nominale positive.
+Modes: `none`, `linear`, `angular`, `both`. The injection is reduced if necessary to respect the final envelope; the nominal command outside the envelope is the default. A disturbance does not force a positive nominal command to move backwards.
 
-Ces essais évaluent la sensibilité à une perturbation de commande connue. Ils ne constituent pas des essais de couple externe calibré, de glissement imposé ou de variation de charge. La perturbation demandée peut aussi être modifiée par la quantification du pilote.
+These tests evaluate sensitivity to a known command disturbance. They are not tests involving calibrated external torque, imposed slipping, or load variation. The requested disturbance may also be modified by driver quantization.
 
-## 10. Architecture et mesures
+## 10. Architecture and measurements
 
-### 10.1 Séparation des tâches
+### 10.1 Task separation
 
-| Exécutable | Responsabilité | Cadence |
+| Executable | Responsibility | Rate |
 |---|---|---|
-| `burger_controller` | Acquisition, supervision et calcul de la cascade | Calcul 20 Hz |
-| `burger_guard` | Validation et transmission vers le pilote | 50 Hz |
-| `burger_visualization` | Construction et publication des chemins | Publication 1 Hz |
-| `burger_recorder` | Enregistrement CSV et état du journal | Réception de la télémétrie |
-| `burger_report` | Analyse d'un dossier | Hors ligne |
+| `burger_controller` | Acquisition, supervision, and cascade computation | 20 Hz computation |
+| `burger_guard` | Validation and transmission to the driver | 50 Hz |
+| `burger_visualization` | Path construction and publication | 1 Hz publication |
+| `burger_recorder` | CSV recording and log status | Telemetry reception |
+| `burger_report` | Analysis of a directory | Offline |
 
-Le fil de calcul utilise une horloge monotone. Il ne publie pas de messages ROS, ne consulte pas le graphe ROS et n'écrit pas sur disque. Un fil d'entrées/sorties distinct, dans le processus contrôleur, traite les callbacks et les publications.
+The computation thread uses a monotonic clock. It does not publish ROS messages, inspect the ROS graph, or write to disk. A separate I/O thread, within the controller process, handles callbacks and publications.
 
-La lecture des mesures emploie une tentative de verrouillage non bloquante ; en cas d'indisponibilité, le calcul conserve son instantané et vérifie sa fraîcheur. Une file SPSC bornée à 127 éléments utiles transmet les résultats. Un débordement déclenche un défaut. Le fil ROS ne publie pas comme valide une commande calculée depuis plus de 100 ms et conserve son horodatage d'origine.
+Measurement reading uses a non-blocking lock attempt; if unavailable, computation keeps its snapshot and checks its freshness. A bounded SPSC queue with 127 usable entries transfers results. An overflow triggers a fault. The ROS thread does not publish as valid a command computed more than 100 ms earlier and preserves its original timestamp.
 
-La visualisation et l'enregistrement sont deux processus distincts. La télémétrie best-effort peut perdre des messages ; les séquences permettent de détecter les pertes. Si l'enregistrement est activé, son état est surveillé.
+Visualization and recording are two separate processes. Best-effort telemetry may lose messages; sequence numbers make it possible to detect losses. If recording is enabled, its status is monitored.
 
-Cette séparation réduit les couplages directs avec le calcul. Elle ne supprime pas le partage du CPU, du réseau et de la mémoire, et ne garantit pas le temps réel dur.
+This separation reduces direct coupling with computation. It does not eliminate CPU, network, and memory sharing, and it does not guarantee hard real-time behavior.
 
-### 10.2 Filtrage et cohérence
+### 10.2 Filtering and consistency
 
-Pour chaque nouvelle mesure $x_k$ datée $t_k$, le filtre applique :
+For each new measurement $x_k$ timestamped at $t_k$, the filter applies:
 
 $$
 x_{f,k}=x_{f,k-1}+(1-e^{-(t_k-t_{k-1})/\tau_f})(x_k-x_{f,k-1}).
 $$
 
-Les constantes sont 0,10 s en translation et 0,06 s en rotation. Les filtres ajoutent de la dynamique à la boucle ; ils ne sont pas inclus dans la preuve idéale.
+The time constants are 0.10 s for translation and 0.06 s for rotation. The filters add dynamics to the loop; they are not included in the ideal proof.
 
-Le code surveille les horodatages, les valeurs finies, les erreurs de suivi, les producteurs de commandes et la sortie effective du relais. Un correctif local de vitesse angulaire odométrique n'est utilisé que si une signature de saut de $2\pi$ est détectée et corroborée par l'IMU ; il ne répare pas une erreur de position odométrique en amont.
+The code monitors timestamps, finite values, tracking errors, command producers, and the actual guard output. A local angular-odometry velocity correction is used only if a $2\pi$ jump signature is detected and corroborated by the IMU; it does not repair an upstream odometry position error.
 
-Les repères attendus sont `odom`, `base_footprint` et `imu_link`. L'axe du gyroscope doit être physiquement cohérent avec celui du robot. Renommer un repère ne transforme pas les données.
+The expected frames are `odom`, `base_footprint`, and `imu_link`. The gyroscope axis must be physically consistent with the robot's axis. Renaming a frame does not transform the data.
 
 ## 11. Configuration
 
-Le fichier central est [`config/burger.yaml`](config/burger.yaml), relativement à ce README placé à la racine du package.
+The central file is [`config/burger.yaml`](config/burger.yaml), relative to this README located at the package root.
 
-| Paramètre | Translation | Rotation |
+| Parameter | Translation | Rotation |
 |---|---:|---:|
-| $\lambda$ | 1 s⁻¹ | 1,5 s⁻¹ |
-| $\rho$ | 0,006 m/s² | 0,025 rad/s² |
-| $\phi$ | 0,015 m/s | 0,06 rad/s |
-| Filtre | 0,10 s | 0,06 s |
-| Domaine de cible et de $z$ | [0 ; 0,09] m/s | [−0,45 ; 0,45] rad/s |
-| Accélération maximale | 0,05 m/s² | 0,30 rad/s² |
-| Amplitude de commande d'interface | 0,12 m/s | 0,55 rad/s |
-| Pente maximale de commande | 0,10 m/s² | 0,60 rad/s² |
+| $\lambda$ | 1 s⁻¹ | 1.5 s⁻¹ |
+| $\rho$ | 0.006 m/s² | 0.025 rad/s² |
+| $\phi$ | 0.015 m/s | 0.06 rad/s |
+| Filter | 0.10 s | 0.06 s |
+| Target and $z$ range | [0 ; 0.09] m/s | [−0.45 ; 0.45] rad/s |
+| Maximum acceleration | 0.05 m/s² | 0.30 rad/s² |
+| Interface command amplitude | 0.12 m/s | 0.55 rad/s |
+| Maximum command slew rate | 0.10 m/s² | 0.60 rad/s² |
 
-Gains cinématiques : $k_1=0.5$ s⁻¹, $k_2=8$ m⁻² et $k_3=1$ s⁻¹, avec les radians considérés sans dimension pour l'analyse d'unités. Ce sont des choix de réglage, distincts des paramètres identifiés $K,T,d$.
+Kinematic gains: $k_1=0.5$ s⁻¹, $k_2=8$ m⁻², and $k_3=1$ s⁻¹, with radians treated as dimensionless for unit analysis. These are tuning choices, distinct from the identified parameters $K,T,d$.
 
-Le relais impose une enveloppe supplémentaire : $|u_v|\le0.10$ m/s, $|u_\omega|\le0.8$ rad/s et $|u_v\pm0.08u_\omega|\le0.15$ m/s. Ces dernières expressions correspondent aux vitesses tangentielles des roues pour un entraxe de 0,160 m. Ces constantes sont définies dans le code ; tous les seuils ne sont donc pas modifiables depuis le YAML.
+The guard imposes an additional envelope: $|u_v|\le0.10$ m/s, $|u_\omega|\le0.8$ rad/s, and $|u_v\pm0.08u_\omega|\le0.15$ m/s. The latter expressions correspond to the wheel tangential velocities for a 0.160 m track width. These constants are defined in the code; therefore, not all thresholds can be modified through the YAML file.
 
-La limite de période de calcul est 0,2 s et l'expiration de commande est 0,3 s. Les seuils de vitesse mesurée `max_v=0.15`, `max_w=0.7` servent à la supervision et sont distincts des limites de commande. Les paramètres sont chargés au lancement et restent fixes pendant un essai.
+The computation-period limit is 0.2 s and the command timeout is 0.3 s. The measured-velocity thresholds `max_v=0.15`, `max_w=0.7` are used for supervision and are distinct from the command limits. Parameters are loaded at start-up and remain fixed during a trial.
 
-## 12. Compilation et lancement
+## 12. Build and launch
 
-### 12.1 Organisation attendue
+### 12.1 Expected layout
 
-Le package est installé dans `~/turtlebot3_ws/src/nonlinear_robust_controller`. À sa racine :
+The package is installed in `~/turtlebot3_ws/src/nonlinear_robust_controller`. At its root:
 
-| Chemin | Contenu |
+| Path | Contents |
 |---|---|
-| `CMakeLists.txt`, `package.xml` | Construction et dépendances |
-| `include/nonlinear_robust_controller/core.hpp` | Modèle, trajectoires, cascade et interface |
-| `include/nonlinear_robust_controller/runtime.hpp` | États, file et schéma de télémétrie |
-| `src/` | Sources des exécutables |
-| `config/burger.yaml` | Paramètres |
-| `launch/hardware.launch.xml` | Lancement |
+| `CMakeLists.txt`, `package.xml` | Build configuration and dependencies |
+| `include/nonlinear_robust_controller/core.hpp` | Model, trajectories, cascade, and interface |
+| `include/nonlinear_robust_controller/runtime.hpp` | States, queue, and telemetry schema |
+| `src/` | Executable source files |
+| `config/burger.yaml` | Parameters |
+| `launch/hardware.launch.xml` | Launch file |
 | `test/` | Tests |
-| `docs/` | Documents complémentaires éventuels |
+| `docs/` | Optional supplementary documents |
 
-### 12.2 Compiler et tester
+### 12.2 Build and test
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -580,13 +580,13 @@ colcon test --packages-select nonlinear_robust_controller --event-handlers conso
 colcon test-result --verbose
 ```
 
-Résoudre les erreurs de compilation et de test avant un essai. Les tests de transport fournis utilisent des données synthétiques dans un domaine ROS isolé ; ils ne remplacent pas la vérification sur robot.
+Resolve build and test errors before a trial. The provided transport tests use synthetic data in an isolated ROS domain; they do not replace verification on the robot.
 
-### 12.3 Préparer le robot
+### 12.3 Prepare the robot
 
-Conserver le bringup habituel du Burger actif. Arrêter les autres contrôleurs, téléopérations et relais qui publient sur la même commande. Utiliser un sol dégagé et conserver un moyen d'arrêt accessible. Le relais logiciel ne couvre pas sa propre panne ni une panne complète du calculateur.
+Keep the usual Burger bringup running. Stop any other controllers, teleoperation nodes, and guards publishing to the same command topic. Use a clear area of floor and keep an accessible emergency stop method. The software guard does not cover its own failure or a complete computer failure.
 
-Lancement désarmé :
+Launch in the disarmed state:
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -594,27 +594,27 @@ source "$HOME/turtlebot3_ws/install/setup.bash"
 ros2 launch nonlinear_robust_controller hardware.launch.xml trajectory:=circle
 ```
 
-Par défaut `allow_motion=false` : le lancement ne donne pas l'autorisation de déplacement.
+By default, `allow_motion=false`: launching does not authorize movement.
 
-### 12.4 Lancer un parcours
+### 12.4 Run a trajectory
 
-Fermer le lancement désarmé, puis choisir un exemple :
+Close the disarmed launch, then choose an example:
 
 ```bash
-# Cercle sans perturbation
+# Circle without disturbance
 ros2 launch nonlinear_robust_controller hardware.launch.xml \
   trajectory:=circle disturbance:=none allow_motion:=true
 
-# Huit sans perturbation — autre lancement, pas simultanément
+# Figure-eight without disturbance — a separate launch, not simultaneously
 ros2 launch nonlinear_robust_controller hardware.launch.xml \
   trajectory:=eight disturbance:=none allow_motion:=true
 
-# Huit avec les deux perturbations — autre lancement
+# Figure-eight with both disturbances — a separate launch
 ros2 launch nonlinear_robust_controller hardware.launch.xml \
   trajectory:=eight disturbance:=both allow_motion:=true
 ```
 
-Dans un second terminal :
+In a second terminal:
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -622,35 +622,35 @@ source "$HOME/turtlebot3_ws/install/setup.bash"
 ros2 service call /burger_controller/start std_srvs/srv/Trigger '{}'
 ```
 
-Une réponse positive signifie que la demande a été acceptée. Attendre l'état `RUNNING`. Le contrôleur arme lui-même le relais ; il n'est pas nécessaire de l'activer manuellement.
+A positive response means that the request was accepted. Wait for the `RUNNING` state. The controller arms the guard itself; there is no need to enable it manually.
 
-Arrêt opérateur :
+Operator stop:
 
 ```bash
 ros2 service call /burger_controller/stop std_srvs/srv/Trigger '{}'
 ```
 
-Désactivation du relais :
+Disable the guard:
 
 ```bash
 ros2 service call /burger_guard/disable std_srvs/srv/Trigger '{}'
 ```
 
-Une tentative est autorisée par lancement. Après `FAULT`, diagnostiquer la cause et relancer ; une mesure redevenue valide ne redémarre pas automatiquement le robot. Après `DONE`, laisser le robot s'immobiliser puis fermer le lancement avec Ctrl+C pour finaliser le journal.
+One attempt is allowed per launch. After `FAULT`, diagnose the cause and relaunch; a measurement becoming valid again does not automatically restart the robot. After `DONE`, let the robot come to a stop, then close the launch with Ctrl+C to finalize the log.
 
 ### 12.5 Arguments
 
-| Argument | Valeurs | Défaut |
+| Argument | Values | Default |
 |---|---|---|
 | `trajectory` | `circle`, `eight` | `circle` |
 | `disturbance` | `none`, `linear`, `angular`, `both` | `none` |
 | `allow_motion` | `true`, `false` | `false` |
-| `stamped_cmd_vel` | `true` si le pilote attend `TwistStamped` | `false`, donc `Twist` |
-| `visualization` | Active le producteur de chemins, pas l'application RViz | `true` |
-| `recording` | Active l'enregistrement et sa surveillance | `true` |
-| `params_file` | Chemin absolu du YAML | YAML installé du package |
+| `stamped_cmd_vel` | `true` if the driver expects `TwistStamped` | `false`, therefore `Twist` |
+| `visualization` | Enables the path publisher, not the RViz application | `true` |
+| `recording` | Enables recording and its monitoring | `true` |
+| `params_file` | Absolute YAML path | Installed package YAML |
 
-Exemple de configuration personnalisée :
+Example of a custom configuration:
 
 ```bash
 ros2 launch nonlinear_robust_controller hardware.launch.xml \
@@ -658,106 +658,106 @@ ros2 launch nonlinear_robust_controller hardware.launch.xml \
   trajectory:=eight disturbance:=none allow_motion:=true
 ```
 
-Les arguments explicites du lancement remplacent les paramètres correspondants du YAML. Conserver l'enregistrement pour les essais de comparaison.
+Explicit launch arguments override the corresponding YAML parameters. Keep recording enabled for comparison trials.
 
-## 13. Visualisation et analyse
+## 13. Visualization and analysis
 
 ### 13.1 RViz
 
-Dans RViz2, choisir `Fixed Frame = odom` ou le repère configuré. Ajouter deux affichages `Path` : `/reference_path` et `/actual_path`, de couleurs différentes. Le processus de visualisation doit être actif ; les chemins apparaissent après le démarrage du suivi. La référence contient 181 poses et le chemin mesuré au plus 1000 poses.
+In RViz2, select `Fixed Frame = odom` or the configured frame. Add two `Path` displays: `/reference_path` and `/actual_path`, using different colors. The visualization process must be active; the paths appear after tracking starts. The reference contains 181 poses and the measured path contains at most 1000 poses.
 
-Le chemin réel affiché correspond à l'odométrie, pas à une mesure externe de la trajectoire.
+The displayed actual path corresponds to odometry, not an external trajectory measurement.
 
-### 13.2 Journaux et rapport
+### 13.2 Logs and report
 
-Le programme affiche le dossier `JOURNAL`, puis `RESULTAT` à sa fermeture. Le chemin par défaut conserve le nom `~/burger_cpp_results/`. Chaque essai contient `telemetry.csv`, `parameters.txt` et `status.txt`.
+The program displays the `JOURNAL` directory, then `RESULT` when it closes. The default path retains the name `~/burger_cpp_results/`. Each trial contains `telemetry.csv`, `parameters.txt`, and `status.txt`.
 
 ```bash
 ros2 run nonlinear_robust_controller burger_report \
   "$HOME/burger_cpp_results/eight_NUMERO"
 ```
 
-Le rapport calcule les erreurs sur les échantillons `RUNNING`. Avec $p_k=\sqrt{e_{1,k}^2+e_{2,k}^2}$ :
+The report calculates errors over the `RUNNING` samples. With $p_k=\sqrt{e_{1,k}^2+e_{2,k}^2}$:
 
 $$
 \operatorname{RMSE}_p=\sqrt{\frac{\sum_k\Delta t_k p_k^2}{\sum_k\Delta t_k}},\qquad
 \operatorname{RMSE}_\theta=\sqrt{\frac{\sum_k\Delta t_k e_{3,k}^2}{\sum_k\Delta t_k}}.
 $$
 
-Les erreurs dynamiques et les perturbations RMS sont pondérées de la même façon. Les fractions de limitation sont des proportions d'échantillons. Les valeurs finales sont celles du dernier échantillon actif, et les maxima sont des maxima échantillonnés.
+Dynamic errors and RMS disturbances are weighted in the same way. Limitation fractions are proportions of samples. Final values are those of the last active sample, and maxima are sampled maxima.
 
-`compute_max_s` mesure la durée de calcul instrumentée. `compute_to_publish_max_s` mesure le délai jusqu'au retour de publication côté logiciel ; ce n'est pas le délai jusqu'à l'action physique du moteur.
+`compute_max_s` measures the instrumented computation duration. `compute_to_publish_max_s` measures the delay until the software-side publication callback; it is not the delay until the motor physically acts.
 
-`complete=1` signifie que l'état final est `DONE`, sans perte de séquence ni débordement détecté, et avec `logging_ok=1`. Vérifier **aussi** `commands_not_published`, les limitations et les autres indicateurs : `complete` ne certifie pas à lui seul toute la qualité de l'essai.
+`complete=1` means that the final state is `DONE`, with no detected sequence loss or overflow, and with `logging_ok=1`. **Also** check `commands_not_published`, the limitations, and the other indicators: `complete` alone does not certify the overall quality of the trial.
 
-Pour transmettre les résultats :
+To share the results:
 
 ```bash
 tar -czf "$HOME/resultat_controleur.tar.gz" \
   -C "$HOME/burger_cpp_results" eight_NUMERO
 ```
 
-### 13.3 Dépannage
+### 13.3 Troubleshooting
 
-| Symptôme | Vérification |
+| Symptom | Check |
 |---|---|
-| Service absent | Overlay chargé, processus actif, domaine ROS cohérent |
-| Start refusé | `allow_motion`, mesures fraîches, immobilité, relais et journal prêts |
-| Horodatage périmé ou futur | Horloges, timestamps, `use_sim_time=false`, réception des capteurs |
-| Période excessive | Charge du Raspberry, journal des temps, autres processus |
-| Commandes concurrentes | Fermer téléop, navigation ou autre contrôleur |
-| Chemins invisibles | `visualization`, état `RUNNING`, topics et Fixed Frame |
-| Défaut de vitesse angulaire | Examiner IMU, odométrie brute et correction éventuelle ; ne pas augmenter arbitrairement le seuil |
+| Service unavailable | Overlay sourced, process running, consistent ROS domain |
+| Start rejected | `allow_motion`, fresh measurements, stationary state, guard and log ready |
+| Stale or future timestamp | Clocks, timestamps, `use_sim_time=false`, sensor reception |
+| Excessive period | Raspberry Pi load, timing log, other processes |
+| Concurrent commands | Stop teleoperation, navigation, or another controller |
+| Paths not visible | `visualization`, `RUNNING` state, topics, and Fixed Frame |
+| Angular-velocity fault | Inspect IMU, raw odometry, and any correction; do not arbitrarily increase the threshold |
 
-## 14. Résultats expérimentaux
+## 14. Experimental results
 
-Les deux rapports ci-dessous ont été obtenus sur le robot et communiqués pendant le développement. Ils concernent le huit avec 2253 échantillons actifs par essai. Les chiffres sont des observations, pas des performances garanties.
+The two reports below were obtained on the robot and shared during development. They concern the figure-eight with 2253 active samples per trial. The figures are observations, not guaranteed performance.
 
-| Indicateur | Sans perturbation | Perturbations linéaire et angulaire |
+| Indicator | No disturbance | Linear and angular disturbances |
 |---|---:|---:|
-| Dossier | `eight_1796914930741656` | `eight_1796914307651116` |
-| État | DONE | DONE |
-| RMSE de position odométrique | 1,368 mm | 1,610 mm |
-| Erreur maximale de position | 4,256 mm | 3,969 mm |
-| RMSE d'orientation | 0,002803 rad | 0,004596 rad |
-| Erreur maximale d'orientation | 0,011494 rad | 0,015995 rad |
-| Erreur finale de position | 1,002 mm | 2,516 mm |
-| RMSE dynamique linéaire | 0,003842 m/s | 0,003906 m/s |
-| RMSE dynamique angulaire | 0,010989 rad/s | 0,012249 rad/s |
-| Perturbation linéaire RMS | 0 | 0,002012 m/s |
-| Perturbation angulaire RMS | 0 | 0,013463 rad/s |
-| Période P99 | 50,070 ms | 50,093 ms |
-| Période maximale | 50,136 ms | 50,167 ms |
-| Calcul maximal | 0,095 ms | 0,164 ms |
-| Délai calcul-publication maximal | 1,577 ms | 3,491 ms |
-| Fraction de limitation | 0 | 0 |
-| Messages manquants / débordements / commandes non publiées | 0 / 0 / 0 | 0 / 0 / 0 |
+| Directory | `eight_1796914930741656` | `eight_1796914307651116` |
+| State | DONE | DONE |
+| Odometric position RMSE | 1.368 mm | 1.610 mm |
+| Maximum position error | 4.256 mm | 3.969 mm |
+| Orientation RMSE | 0.002803 rad | 0.004596 rad |
+| Maximum orientation error | 0.011494 rad | 0.015995 rad |
+| Final position error | 1.002 mm | 2.516 mm |
+| Linear dynamic RMSE | 0.003842 m/s | 0.003906 m/s |
+| Angular dynamic RMSE | 0.010989 rad/s | 0.012249 rad/s |
+| Linear disturbance RMS | 0 | 0.002012 m/s |
+| Angular disturbance RMS | 0 | 0.013463 rad/s |
+| P99 period | 50.070 ms | 50.093 ms |
+| Maximum period | 50.136 ms | 50.167 ms |
+| Maximum computation time | 0.095 ms | 0.164 ms |
+| Maximum computation-to-publication delay | 1.577 ms | 3.491 ms |
+| Limitation fraction | 0 | 0 |
+| Missing messages / overflows / unpublished commands | 0 / 0 / 0 | 0 / 0 / 0 |
 
-Les deux parcours se terminent sans défaut ni limitation signalée. Sous perturbations, la RMSE de position augmente d'environ 18 % et celle d'orientation d'environ 64 %, tout en restant faible dans le repère odométrique.
+Both trajectories finish without a fault or reported limitation. Under disturbances, the position RMSE increases by approximately 18% and the orientation RMSE by approximately 64%, while remaining low in the odometry frame.
 
-Un seul essai par condition ne permet pas de séparer l'effet des perturbations de la variabilité du robot. L'absence de saturation sur ces essais n'implique pas que les limites resteraient inactives pour d'autres trajectoires ou états initiaux. Les indicateurs `world_accuracy_verified=false` et `torque_verified=false` restent explicitement valables.
+A single trial per condition is not sufficient to separate the effect of disturbances from robot variability. The absence of saturation in these trials does not imply that the limits would remain inactive for other trajectories or initial states. The indicators `world_accuracy_verified=false` and `torque_verified=false` remain explicitly valid.
 
-## 15. Limites et validation à compléter
+## 15. Limitations and further validation
 
-La démonstration mathématique porte sur des modèles idéaux clairement énoncés. L'implémentation ajoute retards, filtres, projection, discrétisation, quantification et supervision. Une preuve complète tenant compte de ces mécanismes n'est pas fournie.
+The mathematical proof applies to clearly stated ideal models. The implementation adds delays, filters, projection, discretization, quantization, and supervision. A complete proof accounting for these mechanisms is not provided.
 
-Pour renforcer l'évaluation :
+To strengthen the evaluation:
 
-1. Répéter et alterner les essais sans/avec perturbation à configuration identique ; consigner batterie, surface, charge et conditions initiales.
-2. Comparer les erreurs longitudinales et latérales, les transitoires et les spectres, pas uniquement une RMSE globale.
-3. Réaliser une comparaison contrôlée avec et sans terme robuste pour isoler sa contribution, en conservant les protections.
-4. Mesurer la trajectoire avec une référence externe indépendante pour quantifier le glissement et la dérive odométrique.
-5. Archiver les scripts d'identification, la convention des unités du pilote, les exports de mesure et les versions logicielles.
-6. Étudier une borne sur les incertitudes et une analyse de cascade avec retard avant toute affirmation générale de robustesse garantie.
+1. Repeat and alternate trials with/without disturbance using identical configurations; record battery level, surface, load, and initial conditions.
+2. Compare longitudinal and lateral errors, transients, and spectra, not only a global RMSE.
+3. Perform a controlled comparison with and without the robust term to isolate its contribution, while keeping the safety protections.
+4. Measure the trajectory using an independent external reference to quantify wheel slip and odometry drift.
+5. Archive the identification scripts, driver unit conventions, measurement exports, and software versions.
+6. Study a bound on uncertainties and a cascade analysis with delay before making any general claim of guaranteed robustness.
 
-Le résultat démontré expérimentalement à ce stade est un suivi odométrique précis sur deux essais de huit, avec une cadence régulière et une perturbation de consigne connue. Il ne démontre ni une régulation des couples physiques ni une précision millimétrique absolue au sol.
+The result experimentally demonstrated at this stage is accurate odometric tracking over two figure-eight trials, with a regular update rate and a known command disturbance. It does not demonstrate physical torque regulation or millimeter-level absolute accuracy on the ground.
 
-## 16. Références
+## 16. References
 
-**[1]** Ghania Zidani, Said Drid, Larbi Chrifi-Alaoui, Djemai Arar et Pascal Bussy, « Robust Nonlinear Control of a Mobile Robot », *Journal of Electrical Engineering & Technology*, vol. 11, no 4, p. 1012–1019, 2016. DOI : [10.5370/JEET.2016.11.4.1012](https://doi.org/10.5370/JEET.2016.11.4.1012). La section 7.3 constitue la référence de l'association Lyapunov / mode glissant dynamique. Le schéma de boucle de ce README est propre au projet ; il n'est pas une reproduction d'une figure du papier.
+**[1]** Ghania Zidani, Said Drid, Larbi Chrifi-Alaoui, Djemai Arar, and Pascal Bussy, “Robust Nonlinear Control of a Mobile Robot,” *Journal of Electrical Engineering & Technology*, vol. 11, no. 4, pp. 1012–1019, 2016. DOI: [10.5370/JEET.2016.11.4.1012](https://doi.org/10.5370/JEET.2016.11.4.1012). Section 7.3 is the reference for the Lyapunov / dynamic sliding-mode combination. The loop diagram in this README is specific to the project; it is not a reproduction of a figure from the paper.
 
-**Sources internes de l'implémentation :** `include/nonlinear_robust_controller/core.hpp`, `runtime.hpp`, `ros_common.hpp`, `src/controller.cpp`, `src/guard.cpp`, `src/report.cpp`, `config/burger.yaml` et `launch/hardware.launch.xml`.
+**Internal implementation sources:** `include/nonlinear_robust_controller/core.hpp`, `runtime.hpp`, `ros_common.hpp`, `src/controller.cpp`, `src/guard.cpp`, `src/report.cpp`, `config/burger.yaml`, and `launch/hardware.launch.xml`.
 
-**Sources internes de l'identification :** `bag_analysis/fit.py` et `model_results.json` ; `bag_analysis_02/validate.py` et `validation_results.json` ; `rotation_analysis/fit_rotation.py` et `fit_results.json`. Ces noms identifient les archives d'analyse consultées ; leur présence dans le dépôt ROS doit être assurée séparément pour reproduire les ajustements.
+**Internal identification sources:** `bag_analysis/fit.py` and `model_results.json`; `bag_analysis_02/validate.py` and `validation_results.json`; `rotation_analysis/fit_rotation.py` and `fit_results.json`. These names identify the analysis archives consulted; their presence in the ROS repository must be ensured separately to reproduce the fits.
 
-**Sources des résultats de suivi :** rapports `burger_report` des dossiers `eight_1796914930741656` et `eight_1796914307651116`, communiqués par l'opérateur. Aucun intervalle de confiance ni essai supplémentaire n'est inventé dans ce document.
+**Tracking-result sources:** `burger_report` reports from the `eight_1796914930741656` and `eight_1796914307651116` directories, shared by the operator. No confidence interval or additional trial has been invented in this document.
