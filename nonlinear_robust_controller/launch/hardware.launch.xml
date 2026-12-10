@@ -1,0 +1,26 @@
+<launch>
+  <arg name="params_file" default="$(find-pkg-share nonlinear_robust_controller)/config/burger.yaml"/>
+  <arg name="trajectory" default="circle"/>
+  <arg name="disturbance" default="none"/>
+  <arg name="allow_motion" default="false"/>
+  <arg name="stamped_cmd_vel" default="false"/>
+  <arg name="visualization" default="true"/>
+  <arg name="recording" default="true"/>
+  <node pkg="nonlinear_robust_controller" exec="burger_guard" name="burger_guard" output="screen">
+    <param from="$(var params_file)"/><param name="allow_motion" value="$(var allow_motion)"/>
+    <param name="stamped_cmd_vel" value="$(var stamped_cmd_vel)"/>
+  </node>
+  <node pkg="nonlinear_robust_controller" exec="burger_controller" name="burger_controller" output="screen">
+    <param from="$(var params_file)"/><param name="trajectory" value="$(var trajectory)"/>
+    <param name="disturbance" value="$(var disturbance)"/><param name="allow_motion" value="$(var allow_motion)"/>
+    <param name="recording" value="$(var recording)"/><param name="stamped_cmd_vel" value="$(var stamped_cmd_vel)"/>
+  </node>
+  <node if="$(var visualization)" pkg="nonlinear_robust_controller" exec="burger_visualization" name="burger_visualization" output="screen">
+    <param from="$(var params_file)"/><param name="trajectory" value="$(var trajectory)"/>
+  </node>
+  <node if="$(var recording)" pkg="nonlinear_robust_controller" exec="burger_recorder" name="burger_recorder" output="screen">
+    <param from="$(var params_file)"/><param name="trajectory" value="$(var trajectory)"/>
+    <param name="disturbance" value="$(var disturbance)"/><param name="allow_motion" value="$(var allow_motion)"/>
+    <param name="recording" value="$(var recording)"/><param name="stamped_cmd_vel" value="$(var stamped_cmd_vel)"/>
+  </node>
+</launch>

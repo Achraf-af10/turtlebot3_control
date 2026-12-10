@@ -1,0 +1,55 @@
+/**:
+  ros__parameters:
+    use_sim_time: false
+    allow_motion: false
+    trajectory: circle
+    disturbance: none
+    stamped_cmd_vel: false
+    recording: true
+    odom_frame: odom
+    base_frame: base_footprint
+    imu_frame: imu_link
+    speed: 0.05
+    radius: 0.4
+    a: 0.6
+    b: 0.3
+    ramp: 3.0
+    settle: 3.0
+    max_run: 300.0
+    k1: 0.5
+    k2: 8.0
+    k3: 1.0
+    timeout: 0.3
+    future: 0.05
+    max_gap: 0.2
+    max_position: 0.35
+    max_heading: 1.2
+    max_distance: 1.5
+    max_v: 0.15
+    max_w: 0.7
+    linear:
+      lambda: 1.0
+      rho: 0.006
+      phi: 0.015
+      filter: 0.10
+      gain: 0.9778083451
+      T: 0.0670879121
+      delay: 0.0747534271
+      lo: 0.0
+      hi: 0.09
+      acc: 0.05
+      cmd: 0.12
+      slew: 0.10
+    angular:
+      lambda: 1.5
+      rho: 0.025
+      phi: 0.06
+      filter: 0.06
+      gain: 0.97181
+      T: 0.05108
+      delay: 0.10750
+      lo: -0.45
+      hi: 0.45
+      acc: 0.30
+      cmd: 0.55
+      slew: 0.60
